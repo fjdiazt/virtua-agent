@@ -32,6 +32,18 @@ Current direction is narrow and inspectable: improve AI responses through explic
 
 ## Run
 
+On Windows, use PowerShell 7.4+, .NET 10, Node.js, and a Codex CLI with WebSocket capability-token support. From the repo root:
+
+```powershell
+npm ci --prefix src/virtua-agent-app
+npm run build --prefix src/virtua-agent-app
+./scripts/Start-Local.ps1
+```
+
+Open `http://localhost:5020/app/settings` and select **Codex** under **Model endpoints**. The launcher runs both services and stops them on Ctrl+C. Pass `-Port` and `-CodexPort` if 5020 or 5021 is occupied.
+
+To run the API alone:
+
 ```powershell
 dotnet restore src/virtua-agent-api/VirtuaAgent.slnx
 dotnet run --project src/virtua-agent-api/VirtuaAgent.Api
@@ -413,25 +425,32 @@ GET /v1/model-endpoints/local-vision/models
 
 ## Codex Subscription Endpoints
 
-Docker Compose runs Codex CLI `0.147.0` in a separate sidecar. Virtua Agent connects through `/run/codex/app-server.sock`; the sidecar has no host port, database mount, or upstream API keys. Start the stack, open `http://localhost:4000/app/settings`, then use **Connect ChatGPT** under **Codex account**. The device-login dialog shows the code and opens the verification page. Login persists in the `codex_home` volume.
+**Codex** is a built-in model endpoint. In Settings, select **Codex** and click **Connect ChatGPT**. The device-login dialog shows the code and opens the verification page. After sign-in, use **Refresh models** to see the available models.
+
+The Windows launcher uses an authenticated loopback connection. Login persists in its private `%LOCALAPPDATA%\VirtuaAgent\codex-home`. Docker Compose runs Codex CLI `0.147.0` on the private socket `/run/codex/app-server.sock` and persists login in the `codex_home` volume.
 
 ```powershell
 docker compose up -d --build
 ```
 
-The CLI device-login command remains available as a recovery path when the UI cannot reach the sidecar: `docker compose run --rm --entrypoint codex codex login --device-auth`.
+### Troubleshoot a sidecar connection
 
-Create the endpoint from `/app/settings` or `POST /v1/model-endpoints`:
+`disconnected` means the sidecar is reachable and ready for sign-in. `unavailable` means the API could not reach or initialize it. Check `GET /v1/codex/account` for its status and select **Retry** in Settings after recovery.
 
-```json
-{
-  "id": "codex-subscription",
-  "name": "ChatGPT Codex",
-  "type": "codex_subscription"
-}
+- On Windows, start both processes with `./scripts/Start-Local.ps1`. If the launcher reports missing capability-token support, update the Codex CLI. For port conflicts, use `Get-NetTCPConnection -State Listen -LocalPort 5020,5021` to identify the listener and pass free ports to the launcher. For refused or rejected upgrades, check both process outputs and the configured `Codex__WebSocketTokenFile` path without printing its contents. Restart the launcher to generate a matching token. If initialization times out, check the app-server output and CLI version.
+- In Docker, check that both services are running and that the API can see the mounted socket.
+
+```powershell
+docker compose ps
+docker compose logs --tail 50 codex api
+docker compose exec api test -S /run/codex/app-server.sock
 ```
 
-Select its saved id and a discovered Codex model in a pipeline stage:
+When the Docker sidecar is reachable, the CLI can also perform device login with `docker compose run --rm --entrypoint codex codex login --device-auth`.
+
+### Use Codex in a pipeline
+
+Select **Codex** and a discovered model in a pipeline stage. API clients can get the endpoint ID from the `built_in: true` entry in `GET /v1/model-endpoints`. Fresh databases normally use `builtin:codex`. Existing saved Codex IDs still resolve.
 
 ```json
 {
@@ -439,7 +458,7 @@ Select its saved id and a discovered Codex model in a pipeline stage:
   "name": "Draft",
   "instructions": "Write the draft.",
   "agent": {
-    "endpoint_id": "codex-subscription",
+    "endpoint_id": "builtin:codex",
     "model": "gpt-5.6-sol"
   }
 }
