@@ -67,6 +67,15 @@ public sealed class CodexAccountEndpointTests
             Assert.DoesNotContain(token, json, StringComparison.Ordinal);
             Assert.DoesNotContain("wrong-token", json, StringComparison.Ordinal);
             Assert.Equal(scenario is "valid" or "wrong" or "stall" ? 1 : 0, requests);
+            var diagnostic = scenario switch
+            {
+                "wrong" => "rejected the WebSocket upgrade (HTTP 401)",
+                "missing" or "remote" => "Invalid Codex loopback WebSocket URL or capability-token file",
+                "stall" => "initialization failed or timed out",
+                "stopped" => "Could not connect to the Codex loopback listener",
+                _ => null
+            };
+            if (diagnostic is not null) Assert.Contains(diagnostic, state.Error, StringComparison.Ordinal);
         }
         finally
         {
