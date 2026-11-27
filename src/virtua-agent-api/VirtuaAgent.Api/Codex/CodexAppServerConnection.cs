@@ -1,9 +1,12 @@
+using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text.Json;
 using VirtuaAgent.OpenAi;
 
 namespace VirtuaAgent.Codex;
+
+internal sealed class CodexSidecarConnectionException(string message) : InvalidOperationException(message);
 
 internal sealed class CodexAppServerConnection : IAsyncDisposable
 {
@@ -22,12 +25,17 @@ internal sealed class CodexAppServerConnection : IAsyncDisposable
         CodexOptions options,
         CancellationToken cancellationToken)
     {
-        if (!Path.IsPathRooted(options.SocketPath))
+        var useLoopback = !string.IsNullOrWhiteSpace(options.WebSocketUrl);
+        if (!useLoopback && !Path.IsPathRooted(options.SocketPath))
             throw new InvalidOperationException("Codex socket path must be absolute.");
 
         var handler = new SocketsHttpHandler
         {
-            ConnectCallback = async (_, token) =>
+            UseProxy = !useLoopback
+        };
+        if (!useLoopback)
+        {
+            handler.ConnectCallback = async (_, token) =>
             {
                 var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
                 try
@@ -40,27 +48,54 @@ internal sealed class CodexAppServerConnection : IAsyncDisposable
                     socket.Dispose();
                     throw;
                 }
-            }
-        };
+            };
+        }
         var invoker = new HttpMessageInvoker(handler, disposeHandler: true);
         var webSocket = new ClientWebSocket();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.ConnectTimeoutSeconds)));
         CodexAppServerConnection? connection = null;
+        var failure = "Invalid Codex loopback WebSocket URL or capability-token file.";
         try
         {
-            await webSocket.ConnectAsync(new Uri("ws://localhost/"), invoker, timeout.Token);
+            var address = new Uri("ws://localhost/");
+            if (useLoopback)
+            {
+                if (!Uri.TryCreate(options.WebSocketUrl, UriKind.Absolute, out var configuredUrl) ||
+                    configuredUrl.Scheme != "ws" || !IPAddress.TryParse(configuredUrl.Host.Trim('[', ']'), out var ip) ||
+                    !IPAddress.IsLoopback(ip) || configuredUrl.AbsolutePath != "/" ||
+                    configuredUrl.UserInfo.Length > 0 || configuredUrl.Query.Length > 0 || configuredUrl.Fragment.Length > 0 ||
+                    string.IsNullOrWhiteSpace(options.WebSocketTokenFile) ||
+                    !Path.IsPathFullyQualified(options.WebSocketTokenFile))
+                {
+                    throw new CodexSidecarConnectionException(failure);
+                }
+
+                var token = (await File.ReadAllTextAsync(options.WebSocketTokenFile, timeout.Token)).Trim();
+                if (token.Length == 0 || token.Any(character => character is <= ' ' or > '~'))
+                    throw new CodexSidecarConnectionException(failure);
+                webSocket.Options.SetRequestHeader("Authorization", $"Bearer {token}");
+                webSocket.Options.CollectHttpResponseDetails = true;
+                address = configuredUrl;
+            }
+
+            failure = "Could not connect to the Codex loopback listener.";
+            await webSocket.ConnectAsync(address, invoker, timeout.Token);
+            failure = "Codex protocol initialization failed or timed out.";
             connection = new CodexAppServerConnection(webSocket, invoker);
             _ = CodexAppServerProtocol.Result(await connection.RequestAsync("initialize", new
             {
                 clientInfo = new { name = "virtua-agent", title = "Virtua Agent", version = "1" },
                 capabilities = new { experimentalApi = false }
-            }, cancellationToken));
-            await connection.NotifyAsync("initialized", cancellationToken);
+            }, timeout.Token));
+            await connection.NotifyAsync("initialized", timeout.Token);
             return connection;
         }
         catch
         {
+            if (connection is null && useLoopback && webSocket.HttpStatusCode != 0)
+                failure = $"Codex rejected the WebSocket upgrade (HTTP {(int)webSocket.HttpStatusCode}).";
+
             if (connection is not null)
             {
                 await connection.DisposeAsync();
@@ -70,6 +105,8 @@ internal sealed class CodexAppServerConnection : IAsyncDisposable
                 webSocket.Dispose();
                 invoker.Dispose();
             }
+            if (useLoopback && !cancellationToken.IsCancellationRequested)
+                throw new CodexSidecarConnectionException(failure);
             throw;
         }
     }

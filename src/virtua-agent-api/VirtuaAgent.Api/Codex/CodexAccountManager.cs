@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 
 namespace VirtuaAgent.Codex;
 
-public sealed class CodexAccountManager(IOptions<CodexOptions> options) : IAsyncDisposable
+public sealed class CodexAccountManager(IOptions<CodexOptions> options, ILogger<CodexAccountManager>? logger = null) : IAsyncDisposable
 {
     private readonly CodexOptions _options = options.Value;
     private readonly object _gate = new();
@@ -238,6 +238,11 @@ public sealed class CodexAccountManager(IOptions<CodexOptions> options) : IAsync
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (CodexSidecarConnectionException exception)
+        {
+            logger?.LogWarning("Codex sidecar unavailable. {Reason}", exception.Message);
+            return new(CodexAccountStatuses.Unavailable, Error: $"Codex sidecar is unavailable. {exception.Message}");
         }
         catch
         {

@@ -3,6 +3,9 @@ using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using VirtuaAgent.Codex;
@@ -12,6 +15,65 @@ namespace VirtuaAgent.Tests;
 
 public sealed class CodexAccountEndpointTests
 {
+    [Theory]
+    [InlineData("valid", CodexAccountStatuses.Disconnected)]
+    [InlineData("wrong", CodexAccountStatuses.Unavailable)]
+    [InlineData("missing", CodexAccountStatuses.Unavailable)]
+    [InlineData("stall", CodexAccountStatuses.Unavailable)]
+    [InlineData("stopped", CodexAccountStatuses.Unavailable)]
+    [InlineData("remote", CodexAccountStatuses.Unavailable)]
+    public async Task LoopbackWebSocketRequiresTokenAndBoundsInitialization(string scenario, string expected)
+    {
+        const string token = "test-sidecar-token";
+        var tokenFile = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(tokenFile, scenario == "wrong" ? "wrong-token" : token);
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            await using var app = builder.Build();
+            app.UseWebSockets();
+            var requests = 0;
+            app.MapGet("/", async context =>
+            {
+                Interlocked.Increment(ref requests);
+                if (context.Request.Headers.Authorization != $"Bearer {token}")
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+
+                using var socket = await context.WebSockets.AcceptWebSocketAsync();
+                if (scenario == "stall")
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(4), context.RequestAborted);
+                    return;
+                }
+
+                await InitializeAsync(socket);
+                await RespondAsync(socket, "account/read", """{"account":null}""");
+            });
+            await app.StartAsync();
+            var url = app.Urls.Single().Replace("http:", "ws:", StringComparison.Ordinal);
+            if (scenario == "stopped") await app.StopAsync();
+            if (scenario == "remote") url = "ws://192.0.2.1:5021";
+            await using var factory = Factory("unused", url, scenario == "missing" ? null : tokenFile);
+            using var client = factory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(3);
+
+            var json = await client.GetStringAsync("/v1/codex/account");
+            var state = JsonSerializer.Deserialize<CodexAccountState>(json, JsonOptions.Default);
+            Assert.Equal(expected, state!.Status);
+            Assert.DoesNotContain(token, json, StringComparison.Ordinal);
+            Assert.DoesNotContain("wrong-token", json, StringComparison.Ordinal);
+            Assert.Equal(scenario is "valid" or "wrong" or "stall" ? 1 : 0, requests);
+        }
+        finally
+        {
+            File.Delete(tokenFile);
+        }
+    }
+
     [Fact]
     public async Task GetReturnsConnectedStateWithOpenAiStyleNames()
     {
@@ -83,7 +145,7 @@ public sealed class CodexAccountEndpointTests
         Assert.Equal(CodexAccountStatuses.Disconnected, state!.Status);
     }
 
-    private static WebApplicationFactory<Program> Factory(string socketPath) =>
+    private static WebApplicationFactory<Program> Factory(string socketPath, string? webSocketUrl = null, string? tokenFile = null) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
@@ -92,6 +154,8 @@ public sealed class CodexAccountEndpointTests
                     configuration.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["Codex:SocketPath"] = socketPath,
+                        ["Codex:WebSocketUrl"] = webSocketUrl,
+                        ["Codex:WebSocketTokenFile"] = tokenFile,
                         ["Codex:ConnectTimeoutSeconds"] = "1",
                         ["Codex:InterruptTimeoutSeconds"] = "1",
                         ["Codex:LoginTimeoutSeconds"] = "2"
