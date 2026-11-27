@@ -43,6 +43,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import logoUrl from '../../../assets/logo.png';
 import { CodexAccountPanel } from './CodexAccountPanel';
+import { EndpointModels } from './EndpointModels';
 import {
   deleteModelEndpoint,
   deleteVirtuaAgentModel,
@@ -57,7 +58,6 @@ import {
 } from './api';
 import type {
   ModelEndpoint,
-  ModelEndpointType,
   PipelineSettings,
   PipelineStage,
   PipelineStageInput,
@@ -76,10 +76,15 @@ const priorStageOutputInputData = [
   { value: 'last', label: 'Prior output: last stage' }
 ];
 
-function endpointSelectData(endpoints: ModelEndpoint[]) {
+function endpointSelectData(endpoints: ModelEndpoint[], currentEndpointId?: string | null) {
   return [
     { value: defaultEndpointValue, label: 'Default upstream' },
-    ...endpoints.map((endpoint) => ({ value: endpoint.id, label: endpoint.name }))
+    ...endpoints
+      .filter((endpoint) => endpoint.type === 'openai_compatible' || endpoint.built_in || endpoint.id === currentEndpointId)
+      .map((endpoint) => ({
+        value: endpoint.id,
+        label: endpoint.type === 'codex_subscription' && !endpoint.built_in ? 'Codex (saved)' : endpoint.name
+      }))
   ];
 }
 
@@ -677,7 +682,7 @@ function ModelsPage() {
               />
               <Select
                 label="Default endpoint"
-                data={endpointSelectData(endpoints)}
+                data={endpointSelectData(endpoints, draft.pipeline.default_endpoint_id)}
                 value={endpointValue(draft.pipeline.default_endpoint_id)}
                 searchable
                 onChange={(value) => {
@@ -801,7 +806,7 @@ function ModelsPage() {
                       />
                       <Select
                         label="Stage endpoint"
-                        data={endpointSelectData(endpoints)}
+                        data={endpointSelectData(endpoints, stage.agent?.endpoint_id)}
                         value={endpointValue(stage.agent?.endpoint_id)}
                         searchable
                         onChange={(value) => {
@@ -946,7 +951,7 @@ function ModelsPage() {
 
 function SettingsPage() {
   const [endpoints, setEndpoints] = useState<ModelEndpoint[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>();
   const [draft, setDraft] = useState<SaveModelEndpointRequest>({
     name: '',
     type: 'openai_compatible',
@@ -957,10 +962,8 @@ function SettingsPage() {
   const [pipelineProtocolDraft, setPipelineProtocolDraft] = useState('');
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
   const [savingPipelineProtocol, setSavingPipelineProtocol] = useState(false);
-  const [models, setModels] = useState<string[]>([]);
   const [loadingEndpoints, setLoadingEndpoints] = useState(false);
   const [endpointLoadError, setEndpointLoadError] = useState<string | null>(null);
-  const [loadingModels, setLoadingModels] = useState(false);
 
   const selected = useMemo(
     () => endpoints.find((endpoint) => endpoint.id === selectedId),
@@ -973,7 +976,7 @@ function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || selected.built_in) return;
     setDraft({
       id: selected.id,
       name: selected.name,
@@ -981,7 +984,6 @@ function SettingsPage() {
       base_url: selected.base_url,
       api_key: ''
     });
-    setModels([]);
   }, [selected]);
 
   async function refresh() {
@@ -990,7 +992,9 @@ function SettingsPage() {
       const items = await listModelEndpoints();
       setEndpoints(items);
       setEndpointLoadError(null);
-      if (!selectedId && items[0]) setSelectedId(items[0].id);
+      setSelectedId((current) => current === undefined
+        ? items.find((endpoint) => endpoint.built_in)?.id ?? items[0]?.id
+        : current);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to load endpoints';
       setEndpointLoadError(message);
@@ -1045,24 +1049,10 @@ function SettingsPage() {
     }
   }
 
-  async function refreshModels(endpointId: string) {
-    setLoadingModels(true);
-    try {
-      setModels(await listEndpointModels(endpointId));
-    } catch (error) {
-      setModels([]);
-      notifications.show({ color: 'red', message: error instanceof Error ? error.message : 'Failed to load models' });
-    } finally {
-      setLoadingModels(false);
-    }
-  }
-
   async function saveEndpoint() {
     try {
       const apiKey = draft.api_key?.trim();
-      const saved = await saveModelEndpoint(draft.type === 'codex_subscription'
-        ? { id: draft.id, name: draft.name, type: draft.type, base_url: null, api_key: null }
-        : { ...draft, api_key: apiKey ? apiKey : undefined });
+      const saved = await saveModelEndpoint({ ...draft, api_key: apiKey || undefined });
       notifications.show({ color: 'green', message: `Saved ${saved.name}` });
       await refresh();
       setSelectedId(saved.id);
@@ -1078,7 +1068,6 @@ function SettingsPage() {
       notifications.show({ color: 'green', message: 'Endpoint deleted' });
       setSelectedId(null);
       setDraft({ name: '', type: 'openai_compatible', base_url: '', api_key: '' });
-      setModels([]);
       await refresh();
     } catch (error) {
       notifications.show({ color: 'red', message: error instanceof Error ? error.message : 'Failed to delete endpoint' });
@@ -1089,7 +1078,6 @@ function SettingsPage() {
     <Stack gap="lg">
       <Box>
         <Title order={2}>Settings</Title>
-        <Text c="dimmed">Pipeline protocol, Codex account, and model endpoints.</Text>
       </Box>
 
       {endpointLoadError && (
@@ -1134,16 +1122,15 @@ function SettingsPage() {
         </Stack>
       </Paper>
 
-      <CodexAccountPanel />
-
+      <Title order={3}>Model endpoints</Title>
       <Box className="models-grid">
         <Paper withBorder p="sm">
           <Stack gap="sm">
-            <Button fullWidth leftSection={<IconPlus size={16} />} onClick={() => { setSelectedId(null); setDraft({ name: '', type: 'openai_compatible', base_url: '', api_key: '' }); setModels([]); }}>
+            <Button fullWidth leftSection={<IconPlus size={16} />} onClick={() => { setSelectedId(null); setDraft({ name: '', type: 'openai_compatible', base_url: '', api_key: '' }); }}>
               New endpoint
             </Button>
             {loadingEndpoints && endpoints.length === 0 && <Loader size="sm" />}
-            {endpoints.map((endpoint) => (
+            {endpoints.filter((endpoint) => endpoint.built_in || endpoint.type === 'openai_compatible').map((endpoint) => (
               <NavLink
                 key={endpoint.id}
                 active={endpoint.id === selectedId}
@@ -1157,63 +1144,33 @@ function SettingsPage() {
           </Stack>
         </Paper>
 
-        <Paper withBorder p="lg">
-          <Stack>
-            {selected && (
-              <TextInput
-                label="Endpoint id"
-                value={selected.id}
-                readOnly
-              />
-            )}
-            <Box className="endpoint-fields">
+        {selected?.built_in ? (
+          <CodexAccountPanel key={selected.id} endpointId={selected.id} />
+        ) : (
+          <Paper withBorder p="lg">
+            <Stack>
+              {!selected && <Title order={4}>New OpenAI-compatible endpoint</Title>}
+              {selected && <TextInput label="Endpoint id" value={selected.id} readOnly />}
               <TextInput
                 label="Name"
                 value={draft.name}
                 onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
               />
-              <Select
-                label="Type"
-                data={[
-                  { value: 'openai_compatible', label: 'OpenAI-compatible' },
-                  { value: 'codex_subscription', label: 'Codex subscription' }
-                ]}
-                value={draft.type}
-                allowDeselect={false}
-                onChange={(value) => setDraft({
-                  ...draft,
-                  type: value as ModelEndpointType,
-                  base_url: value === 'codex_subscription' ? null : draft.base_url ?? '',
-                  api_key: value === 'codex_subscription' ? null : draft.api_key ?? ''
-                })}
-              />
-            </Box>
-            {draft.type === 'openai_compatible' && (
               <Box className="endpoint-fields">
-              <TextInput
-                label="Base URL"
-                placeholder="http://localhost:8080"
-                value={draft.base_url ?? ''}
-                onChange={(event) => setDraft({ ...draft, base_url: event.currentTarget.value })}
-              />
-              <TextInput
-                label="API key"
-                placeholder={selected?.has_api_key ? 'Leave blank to keep saved key' : 'Optional'}
-                value={draft.api_key ?? ''}
-                onChange={(event) => setDraft({ ...draft, api_key: event.currentTarget.value })}
-              />
+                <TextInput
+                  label="Base URL"
+                  placeholder="http://localhost:8080"
+                  value={draft.base_url ?? ''}
+                  onChange={(event) => setDraft({ ...draft, base_url: event.currentTarget.value })}
+                />
+                <TextInput
+                  label="API key"
+                  placeholder={selected?.has_api_key ? 'Leave blank to keep saved key' : 'Optional'}
+                  value={draft.api_key ?? ''}
+                  onChange={(event) => setDraft({ ...draft, api_key: event.currentTarget.value })}
+                />
               </Box>
-            )}
-            <Group justify="space-between">
-              <Button
-                variant="light"
-                loading={loadingModels}
-                disabled={!selectedId}
-                onClick={() => selectedId && void refreshModels(selectedId)}
-              >
-                Refresh models
-              </Button>
-              <Group>
+              <Group justify="flex-end">
                 <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} disabled={!selectedId} onClick={() => void removeEndpoint()}>
                   Delete
                 </Button>
@@ -1221,14 +1178,15 @@ function SettingsPage() {
                   Save endpoint
                 </Button>
               </Group>
-            </Group>
-            <Divider label="Models" />
-            <Stack gap={6}>
-              {models.map((model) => <Badge key={model} variant="light">{model}</Badge>)}
-              {models.length === 0 && <Text c="dimmed">No models loaded.</Text>}
+              {selected && (
+                <>
+                  <Divider />
+                  <EndpointModels key={selected.id} endpointId={selected.id} />
+                </>
+              )}
             </Stack>
-          </Stack>
-        </Paper>
+          </Paper>
+        )}
       </Box>
     </Stack>
   );

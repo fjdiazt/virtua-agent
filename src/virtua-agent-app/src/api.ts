@@ -67,14 +67,14 @@ export async function logoutCodexAccount(): Promise<CodexAccountState> {
   return readAccountState(await fetch('/v1/codex/account', { method: 'DELETE' }));
 }
 
-async function fetchModelDiscovery(url: string): Promise<Response> {
+async function fetchModelDiscovery(url: string, signal?: AbortSignal): Promise<Response> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), modelDiscoveryTimeoutMs);
 
   try {
-    return await fetch(url, { signal: controller.signal });
+    return await fetch(url, { signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal });
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (controller.signal.aborted) {
       throw new Error(`Model discovery timed out after ${modelDiscoveryTimeoutMs / 1000} seconds.`);
     }
 
@@ -92,8 +92,8 @@ export async function listUpstreamModels(): Promise<string[]> {
     .filter(Boolean);
 }
 
-export async function listEndpointModels(endpointId: string): Promise<string[]> {
-  const response = await fetchModelDiscovery(`/v1/model-endpoints/${endpointId}/models`);
+export async function listEndpointModels(endpointId: string, signal?: AbortSignal): Promise<string[]> {
+  const response = await fetchModelDiscovery(`/v1/model-endpoints/${encodeURIComponent(endpointId)}/models`, signal);
   const body = await readJson<ModelListResponse>(response);
   return body.data.map((model) => model.id).filter(Boolean);
 }

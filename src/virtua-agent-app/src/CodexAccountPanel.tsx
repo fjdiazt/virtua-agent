@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Badge, Box, Button, Group, Loader, Modal, Paper, Stack, Text, Title } from '@mantine/core';
+import { Alert, Badge, Box, Button, Divider, Group, Loader, Modal, Paper, Stack, Text, Title } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
   IconArrowsExchange,
@@ -17,13 +17,14 @@ import {
   startCodexLogin
 } from './api';
 import type { CodexAccountState, CodexAccountStatus } from './types';
+import { EndpointModels } from './EndpointModels';
 
 type AccountCommand = 'connect' | 'cancel' | 'logout' | 'switch';
 type Confirmation = 'logout' | 'switch';
 
 const pollIntervalMs = 2000;
 
-export function CodexAccountPanel() {
+export function CodexAccountPanel({ endpointId }: { endpointId: string }) {
   const [account, setAccount] = useState<CodexAccountState | null>(null);
   const [command, setCommand] = useState<AccountCommand | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -126,6 +127,7 @@ export function CodexAccountPanel() {
 
   const status = account?.status;
   const busy = command !== null;
+  const modelEndpointId = status === 'connected' && !busy ? endpointId : undefined;
 
   return (
     <>
@@ -133,10 +135,8 @@ export function CodexAccountPanel() {
         <Stack>
           <Group justify="space-between" align="flex-start">
             <Box>
-              <Title order={3}>Codex account</Title>
-              {status === 'connected' && (
-                <Text c="dimmed" size="sm">{account?.email ?? 'ChatGPT account'}</Text>
-              )}
+              <Title order={3}>Codex</Title>
+              <Text c="dimmed" size="sm">{account?.email ?? 'ChatGPT account'}</Text>
             </Box>
             {status ? <Badge color={statusColor(status)} variant="light">{status}</Badge> : <Loader size="sm" />}
           </Group>
@@ -145,6 +145,7 @@ export function CodexAccountPanel() {
             <Alert color="red" title="Codex unavailable">
               <Stack gap="sm">
                 <Text size="sm">{account?.error ?? 'Codex sidecar is unavailable.'}</Text>
+                <Text size="sm">On Windows, start Virtua Agent with scripts/Start-Local.ps1, then retry.</Text>
                 <Group><Button leftSection={<IconRefresh size={16} />} loading={busy} onClick={() => void refresh()}>Retry</Button></Group>
               </Stack>
             </Alert>
@@ -182,6 +183,8 @@ export function CodexAccountPanel() {
               </Stack>
             </Alert>
           )}
+          <Divider />
+          <EndpointModels key={modelEndpointId ?? 'unavailable'} endpointId={modelEndpointId} onError={() => void refresh()} />
         </Stack>
       </Paper>
 

@@ -15,6 +15,7 @@ export type ModelEndpoint = {
   type: ModelEndpointType;
   base_url: string | null;
   has_api_key: boolean;
+  built_in: boolean;
 };
 
 export type CodexAccountStatus =
