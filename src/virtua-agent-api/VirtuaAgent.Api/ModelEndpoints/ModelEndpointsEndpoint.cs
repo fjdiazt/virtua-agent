@@ -8,7 +8,12 @@ public static class ModelEndpointsEndpoint
     public static async Task<IResult> ListAsync(IModelEndpointStore store, CancellationToken cancellationToken)
     {
         var endpoints = await store.ListAsync(cancellationToken);
-        return Results.Json(endpoints.Select(endpoint => endpoint.ToDto()), JsonOptions.Default);
+        var codex = endpoints
+            .Where(endpoint => endpoint.Type == ModelEndpointTypes.CodexSubscription)
+            .MinBy(endpoint => endpoint.Id, StringComparer.Ordinal);
+        return Results.Json(endpoints.Select(endpoint => endpoint == codex
+            ? endpoint.ToDto() with { Name = "Codex", BuiltIn = true }
+            : endpoint.ToDto()), JsonOptions.Default);
     }
 
     public static async Task<IResult> SaveAsync(
@@ -29,24 +34,28 @@ public static class ModelEndpointsEndpoint
             return BadRequest("Endpoint type is not supported.", "type", "invalid_endpoint_type");
         }
 
-        if (type == ModelEndpointTypes.OpenAiCompatible &&
-            (!Uri.TryCreate(request.BaseUrl, UriKind.Absolute, out var baseUri) ||
-             (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps)))
+        if (type == ModelEndpointTypes.CodexSubscription ||
+            (!string.IsNullOrWhiteSpace(request.Id) &&
+             (await store.GetAsync(request.Id.Trim(), cancellationToken))?.Type == ModelEndpointTypes.CodexSubscription))
+        {
+            return ManagedCodex();
+        }
+
+        if (!Uri.TryCreate(request.BaseUrl, UriKind.Absolute, out var baseUri) ||
+            (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
         {
             return BadRequest("Endpoint base_url must be an absolute HTTP URL.", "base_url", "invalid_endpoint_url");
         }
 
-        var saved = await store.SaveAsync(request with
-        {
-            Type = type,
-            BaseUrl = type == ModelEndpointTypes.CodexSubscription ? null : request.BaseUrl,
-            ApiKey = type == ModelEndpointTypes.CodexSubscription ? null : request.ApiKey
-        }, cancellationToken);
+        var saved = await store.SaveAsync(request with { Type = type }, cancellationToken);
         return Results.Json(saved.ToDto(), JsonOptions.Default);
     }
 
     public static async Task<IResult> DeleteAsync(string id, IModelEndpointStore store, CancellationToken cancellationToken)
     {
+        if ((await store.GetAsync(id, cancellationToken))?.Type == ModelEndpointTypes.CodexSubscription)
+            return ManagedCodex();
+
         var deleted = await store.DeleteAsync(id, cancellationToken);
         return deleted ? Results.NoContent() : Results.NotFound();
     }
@@ -82,6 +91,14 @@ public static class ModelEndpointsEndpoint
             return Results.Json(error, JsonOptions.Default, statusCode: StatusCodes.Status502BadGateway);
         }
     }
+
+    private static IResult ManagedCodex() =>
+        Results.Conflict(new OpenAiErrorResponse(new OpenAiError
+        {
+            Message = "Codex is a built-in endpoint.",
+            Type = "invalid_request_error",
+            Code = "managed_codex_endpoint"
+        }));
 
     private static IResult BadRequest(string message, string param, string code) =>
         Results.BadRequest(new OpenAiErrorResponse(new OpenAiError

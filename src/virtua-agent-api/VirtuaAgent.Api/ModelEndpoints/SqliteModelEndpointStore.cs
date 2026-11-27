@@ -66,6 +66,19 @@ public sealed class SqliteModelEndpointStore : IModelEndpointStore, IAsyncDispos
             await migration.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await using var provision = connection.CreateCommand();
+        provision.Transaction = transaction;
+        provision.CommandText = """
+            INSERT INTO model_endpoints (id, name, type, base_url, created_at, updated_at)
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM model_endpoints WHERE id = 'builtin:codex')
+                   THEN $fallback ELSE 'builtin:codex' END,
+                   'Codex', $type, '', $now, $now
+            WHERE NOT EXISTS (SELECT 1 FROM model_endpoints WHERE type = $type);
+            """;
+        Add(provision, "$fallback", "endpoint_" + Guid.NewGuid().ToString("N"));
+        Add(provision, "$type", ModelEndpointTypes.CodexSubscription);
+        Add(provision, "$now", DateTimeOffset.UtcNow.ToString("O"));
+        await provision.ExecuteNonQueryAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 

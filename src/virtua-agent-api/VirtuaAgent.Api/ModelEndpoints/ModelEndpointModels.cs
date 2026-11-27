@@ -30,6 +30,9 @@ public sealed record ModelEndpointDto
 
     [JsonPropertyName("has_api_key")]
     public bool HasApiKey { get; init; }
+
+    [JsonPropertyName("built_in")]
+    public bool BuiltIn { get; init; }
 }
 
 public sealed record SaveModelEndpointRequest

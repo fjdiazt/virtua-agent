@@ -13,24 +13,29 @@ namespace VirtuaAgent.Tests;
 public sealed class ModelEndpointsEndpointTests
 {
     [Fact]
-    public async Task SaveCodexSubscriptionEndpointNeedsNoUrlOrKey()
+    public async Task ListMarksOneCodexEndpointAndProtectsAllCodexIds()
     {
-        await using var factory = FactoryWith(new InMemoryModelEndpointStore());
-        var response = await factory.CreateClient().PostAsJsonAsync("/v1/model-endpoints", new SaveModelEndpointRequest
-        {
-            Id = "codex-subscription",
-            Name = "ChatGPT Codex",
-            Type = ModelEndpointTypes.CodexSubscription
-        }, JsonOptions.Default);
-        var body = await response.Content.ReadFromJsonAsync<ModelEndpointDto>(JsonOptions.Default);
-        var json = await response.Content.ReadAsStringAsync();
+        var store = new InMemoryModelEndpointStore();
+        foreach (var id in new[] { "old-z", "old-a" })
+            await store.SaveAsync(new() { Id = id, Name = id, Type = ModelEndpointTypes.CodexSubscription });
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(ModelEndpointTypes.CodexSubscription, body!.Type);
-        Assert.Contains("\"type\"", json, StringComparison.Ordinal);
-        Assert.DoesNotContain("\"kind\"", json, StringComparison.Ordinal);
-        Assert.Null(body.BaseUrl);
-        Assert.False(body.HasApiKey);
+        await using var factory = FactoryWith(store);
+        var client = factory.CreateClient();
+        using var response = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/v1/model-endpoints"));
+        var rows = response.RootElement.EnumerateArray().ToArray();
+        var builtIn = Assert.Single(rows, row => row.TryGetProperty("built_in", out var marker) && marker.GetBoolean());
+        Assert.Equal("old-a", builtIn.GetProperty("id").GetString());
+        Assert.Equal("Codex", builtIn.GetProperty("name").GetString());
+        Assert.Contains(rows, row => row.GetProperty("id").GetString() == "old-z");
+
+        var create = await client.PostAsJsonAsync("/v1/model-endpoints", new { name = "Extra", type = "codex_subscription" });
+        var overwrite = await client.PostAsJsonAsync("/v1/model-endpoints", new { id = "old-a", name = "HTTP", base_url = "http://localhost:8080" });
+        var delete = await client.DeleteAsync("/v1/model-endpoints/old-z");
+        foreach (var rejected in new[] { create, overwrite, delete })
+        {
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+            Assert.Contains("managed_codex_endpoint", await rejected.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

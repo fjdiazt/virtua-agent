@@ -6,6 +6,24 @@ namespace VirtuaAgent.Tests;
 public sealed class SqliteModelEndpointStoreTests
 {
     [Fact]
+    public async Task InitializeProvisionsCodexWithoutOverwritingHttpEndpoint()
+    {
+        await using var store = new SqliteModelEndpointStore("Data Source=:memory:");
+        await store.InitializeAsync();
+        await store.InitializeAsync();
+        Assert.Equal("builtin:codex", Assert.Single(await store.ListAsync()).Id);
+
+        await store.DeleteAsync("builtin:codex");
+        await store.SaveAsync(new() { Id = "builtin:codex", Name = "HTTP", BaseUrl = "http://localhost:8080" });
+        await store.InitializeAsync();
+        var codex = Assert.Single(await store.ListAsync(), row => row.Type == ModelEndpointTypes.CodexSubscription);
+        Assert.NotEqual("builtin:codex", codex.Id);
+        Assert.Equal("http://localhost:8080", (await store.GetAsync("builtin:codex"))!.BaseUrl);
+        await store.InitializeAsync();
+        Assert.Equal(codex.Id, Assert.Single(await store.ListAsync(), row => row.Type == ModelEndpointTypes.CodexSubscription).Id);
+    }
+
+    [Fact]
     public async Task InitializeAddsTypeToLegacyRowsWithoutDiscriminator()
     {
         var path = Path.Combine(Path.GetTempPath(), $"virtua-agent-endpoints-{Guid.NewGuid():N}.db");
