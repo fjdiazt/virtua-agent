@@ -87,25 +87,32 @@ public sealed class SqliteModelEndpointStore : IModelEndpointStore, IAsyncDispos
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<ModelEndpointDefinition>> ListAsync(CancellationToken cancellationToken = default)
+    public async Task<(IReadOnlyList<ModelEndpointDefinition> Endpoints, string? DefaultId)> ListAsync(
+        CancellationToken cancellationToken = default)
     {
         var connection = await OpenConnectionAsync(cancellationToken);
         await using var cleanup = ConnectionCleanup.Create(connection, _sharedConnection is null);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, name, type, base_url, api_key, created_at, updated_at
-            FROM model_endpoints
-            ORDER BY name ASC, id ASC;
+            SELECT e.id, e.name, e.type, e.base_url, e.api_key, e.created_at, e.updated_at, s.value
+            FROM model_endpoints e
+            LEFT JOIN app_settings s ON s.key = $key AND s.value = e.id AND e.type = $type
+            ORDER BY e.name ASC, e.id ASC;
             """;
+        Add(command, "$key", DefaultUpstreamKey);
+        Add(command, "$type", ModelEndpointTypes.OpenAiCompatible);
 
         var endpoints = new List<ModelEndpointDefinition>();
+        string? defaultId = null;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
             endpoints.Add(ReadEndpoint(reader));
+            if (!reader.IsDBNull(7))
+                defaultId = reader.GetString(7);
         }
 
-        return endpoints;
+        return (endpoints, defaultId);
     }
 
     public async Task<ModelEndpointDefinition?> GetAsync(string id, CancellationToken cancellationToken = default)

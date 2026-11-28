@@ -788,8 +788,8 @@ public sealed class ChatCompletionsEndpointTests
 
         private readonly Dictionary<string, ModelEndpointDefinition> _endpoints = endpoints.ToDictionary(endpoint => endpoint.Id, StringComparer.OrdinalIgnoreCase);
 
-        public Task<IReadOnlyList<ModelEndpointDefinition>> ListAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<ModelEndpointDefinition>>(_endpoints.Values.ToList());
+        public Task<(IReadOnlyList<ModelEndpointDefinition> Endpoints, string? DefaultId)> ListAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<(IReadOnlyList<ModelEndpointDefinition>, string?)>((_endpoints.Values.ToList(), null));
 
         public Task<ModelEndpointDefinition?> GetAsync(string id, CancellationToken cancellationToken = default) =>
             Task.FromResult(_endpoints.GetValueOrDefault(id));

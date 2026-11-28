@@ -7,8 +7,7 @@ public static class ModelEndpointsEndpoint
 {
     public static async Task<IResult> ListAsync(IModelEndpointStore store, CancellationToken cancellationToken)
     {
-        var endpoints = await store.ListAsync(cancellationToken);
-        var defaultId = (await store.GetDefaultUpstreamAsync(cancellationToken))?.Id;
+        var (endpoints, defaultId) = await store.ListAsync(cancellationToken);
         var codex = endpoints
             .Where(endpoint => endpoint.Type == ModelEndpointTypes.CodexSubscription)
             .MinBy(endpoint => endpoint.Id, StringComparer.Ordinal);

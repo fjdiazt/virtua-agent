@@ -97,16 +97,16 @@ public sealed class SqliteModelEndpointStoreTests
             await Task.WhenAll(
                 Task.Run(() => store.InitializeAsync()),
                 Task.Run(() => otherStore.InitializeAsync()));
-            Assert.Equal("builtin:codex", Assert.Single(await otherStore.ListAsync()).Id);
+            Assert.Equal("builtin:codex", Assert.Single((await otherStore.ListAsync()).Endpoints).Id);
 
             await store.DeleteAsync("builtin:codex");
             await store.SaveAsync(new() { Id = "builtin:codex", Name = "HTTP", BaseUrl = "http://localhost:8080" });
             await store.InitializeAsync();
-            var codex = Assert.Single(await store.ListAsync(), row => row.Type == ModelEndpointTypes.CodexSubscription);
+            var codex = Assert.Single((await store.ListAsync()).Endpoints, row => row.Type == ModelEndpointTypes.CodexSubscription);
             Assert.NotEqual("builtin:codex", codex.Id);
             Assert.Equal("http://localhost:8080", (await otherStore.GetAsync("builtin:codex"))!.BaseUrl);
             await otherStore.InitializeAsync();
-            Assert.Equal(codex.Id, Assert.Single(await otherStore.ListAsync(), row => row.Type == ModelEndpointTypes.CodexSubscription).Id);
+            Assert.Equal(codex.Id, Assert.Single((await otherStore.ListAsync()).Endpoints, row => row.Type == ModelEndpointTypes.CodexSubscription).Id);
         }
         finally
         {

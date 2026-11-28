@@ -40,6 +40,25 @@ public sealed class ModelEndpointsEndpointTests
     }
 
     [Fact]
+    public async Task EndpointListKeepsTheDefaultFromItsSnapshot()
+    {
+        var store = new InMemoryModelEndpointStore { DefaultId = "a" };
+        await store.SaveAsync(new() { Id = "a", Name = "A", BaseUrl = "http://a.test" });
+        store.AfterList = async () =>
+        {
+            await store.SaveAsync(new() { Id = "b", Name = "B", BaseUrl = "http://b.test" });
+            store.DefaultId = "b";
+        };
+
+        await using var factory = FactoryWith(store);
+        using var response = System.Text.Json.JsonDocument.Parse(
+            await factory.CreateClient().GetStringAsync("/v1/model-endpoints"));
+        var row = Assert.Single(response.RootElement.EnumerateArray());
+        Assert.Equal("a", row.GetProperty("id").GetString());
+        Assert.True(row.GetProperty("is_default_upstream").GetBoolean());
+    }
+
+    [Fact]
     public async Task ListMarksOneCodexEndpointAndProtectsAllCodexIds()
     {
         var store = new InMemoryModelEndpointStore();
@@ -194,13 +213,22 @@ public sealed class ModelEndpointsEndpointTests
 
     private sealed class InMemoryModelEndpointStore : IModelEndpointStore
     {
+        public string? DefaultId { get; set; }
+        public Func<Task>? AfterList { get; set; }
+
         public Task<ModelEndpointDefinition?> GetDefaultUpstreamAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<ModelEndpointDefinition?>(null);
+            Task.FromResult(DefaultId is null ? null : _endpoints.GetValueOrDefault(DefaultId));
 
         private readonly Dictionary<string, ModelEndpointDefinition> _endpoints = new(StringComparer.OrdinalIgnoreCase);
 
-        public Task<IReadOnlyList<ModelEndpointDefinition>> ListAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<ModelEndpointDefinition>>(_endpoints.Values.OrderBy(endpoint => endpoint.Name).ToList());
+        public async Task<(IReadOnlyList<ModelEndpointDefinition> Endpoints, string? DefaultId)> ListAsync(
+            CancellationToken cancellationToken = default)
+        {
+            var snapshot = (_endpoints.Values.OrderBy(endpoint => endpoint.Name).ToList(), DefaultId);
+            if (AfterList is not null)
+                await AfterList();
+            return snapshot;
+        }
 
         public Task<ModelEndpointDefinition?> GetAsync(string id, CancellationToken cancellationToken = default) =>
             Task.FromResult(_endpoints.GetValueOrDefault(id));
