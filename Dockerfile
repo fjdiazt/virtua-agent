@@ -9,6 +9,10 @@ COPY src/virtua-agent-app ./src/virtua-agent-app
 RUN npm run build --prefix src/virtua-agent-app
 
 FROM node:22-bookworm-slim AS codex-runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && test -s /etc/ssl/certs/ca-certificates.crt \
+    && rm -rf /var/lib/apt/lists/*
 ARG CODEX_VERSION=0.147.0
 RUN npm install --global "@openai/codex@${CODEX_VERSION}" \
     && codex --version \
