@@ -959,18 +959,62 @@ public sealed class PipelineExecutorTests
         Assert.Empty(upstream.Requests);
     }
 
+    [Fact]
+    public async Task PipelineUsesStageThenPipelineThenGlobalEndpoint()
+    {
+        var first = new ModelEndpointDefinition { Id = "global-a" };
+        var second = new ModelEndpointDefinition { Id = "global-b" };
+        var endpoints = new FakeModelEndpointStore(new() { Id = "stage" }, new() { Id = "pipeline" })
+        {
+            DefaultUpstream = first
+        };
+        var upstream = new RecordingUpstreamClient("one", "two", "three", "four", "five", "six");
+        upstream.EndpointUsed = id =>
+        {
+            if (id == first.Id) endpoints.DefaultUpstream = second;
+        };
+        var trace = new NoopTraceStore();
+        var executor = CreateExecutor(upstream, endpointStore: endpoints, traceStore: trace);
+        var pipeline = new PipelineRequestDto
+        {
+            DefaultEndpointId = "pipeline",
+            Stages =
+            [
+                new() { Type = "single_agent", Agent = new() { EndpointId = "stage" } },
+                new() { Type = "single_agent", Instructions = "Continue." }
+            ]
+        };
+        var request = new ChatCompletionRequest
+        {
+            Model = "local",
+            Messages = [new ChatMessageDto { Role = "user", Content = "hello" }],
+            Orchestration = new() { Pipeline = pipeline }
+        };
+        await executor.ExecuteAsync("explicit", request, store: true);
+        var fallback = pipeline with { DefaultEndpointId = null, Stages = [pipeline.Stages[1], pipeline.Stages[1]] };
+        request = request with { Orchestration = new() { Pipeline = fallback } };
+        await executor.ExecuteAsync("first", request, store: true);
+        await executor.ExecuteAsync("second", request, store: true);
+        Assert.Equal(new[] { "stage", "pipeline", "global-a", "global-a", "global-b", "global-b" }, upstream.EndpointIds);
+        Assert.Contains(trace.Events, traceEvent => traceEvent.Type == "agent_request" &&
+            traceEvent.Json.Contains("\"endpoint_id\":\"global-a\"", StringComparison.Ordinal));
+    }
+
     private sealed class RecordingUpstreamClient(params string[] answers) : IOpenAiCompatibleUpstreamClient
     {
         private int _index;
 
         public List<ChatCompletionRequest> Requests { get; } = [];
         public List<string> EndpointIds { get; } = [];
+        public Action<string>? EndpointUsed { get; set; }
 
-        public Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default) =>
+        public Task<ModelListResponse> ListModelsAsync(ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ModelListResponse());
 
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default)
+        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
         {
+            EndpointIds.Add(endpoint.Id);
+            EndpointUsed?.Invoke(endpoint.Id);
             Requests.Add(request);
             var answer = answers[_index++];
             return Task.FromResult(new ChatCompletionResponse
@@ -990,13 +1034,7 @@ public sealed class PipelineExecutorTests
             });
         }
 
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
-        {
-            EndpointIds.Add(endpoint.Id);
-            return ChatAsync(request, cancellationToken);
-        }
-
-        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, CancellationToken cancellationToken = default) =>
+        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 
@@ -1004,13 +1042,13 @@ public sealed class PipelineExecutorTests
         IOpenAiCompatibleUpstreamClient upstream,
         string? pipelineProtocol = null,
         IModelEndpointStore? endpointStore = null,
-        ICodexAppServerClient? codex = null) =>
+        ICodexAppServerClient? codex = null,
+        ITraceStore? traceStore = null) =>
         new(
-            upstream,
             new ModelEndpointDispatcher(upstream, new CodexSubscriptionClient(codex ?? new FakeCodexAppServerClient())),
-            endpointStore ?? new FakeModelEndpointStore(),
+            endpointStore ?? new FakeModelEndpointStore { DefaultUpstream = TestDefaultUpstream.Endpoint },
             new FakePipelineSettingsStore(pipelineProtocol),
-            new NoopTraceStore(),
+            traceStore ?? new NoopTraceStore(),
             new ActiveTraceHub());
 
     private sealed class FakeCodexAppServerClient : ICodexAppServerClient
@@ -1034,8 +1072,10 @@ public sealed class PipelineExecutorTests
 
     private sealed class FakeModelEndpointStore(params ModelEndpointDefinition[] endpoints) : IModelEndpointStore
     {
+        public ModelEndpointDefinition? DefaultUpstream { get; set; }
+
         public Task<ModelEndpointDefinition?> GetDefaultUpstreamAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<ModelEndpointDefinition?>(null);
+            Task.FromResult(DefaultUpstream);
 
         private readonly Dictionary<string, ModelEndpointDefinition> _endpoints = endpoints.ToDictionary(endpoint => endpoint.Id, StringComparer.OrdinalIgnoreCase);
 
@@ -1065,9 +1105,15 @@ public sealed class PipelineExecutorTests
 
     private sealed class NoopTraceStore : ITraceStore
     {
+        public List<TraceEventRecord> Events { get; } = [];
+
         public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task CreateRunAsync(RunRecord run, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task AppendEventAsync(string runId, TraceEventRecord traceEvent, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task AppendEventAsync(string runId, TraceEventRecord traceEvent, CancellationToken cancellationToken = default)
+        {
+            Events.Add(traceEvent);
+            return Task.CompletedTask;
+        }
         public Task AppendReasoningAsync(string runId, ReasoningRecord reasoning, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task CompleteRunAsync(string runId, string responseJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task FailRunAsync(string runId, string errorJson, CancellationToken cancellationToken = default) => Task.CompletedTask;

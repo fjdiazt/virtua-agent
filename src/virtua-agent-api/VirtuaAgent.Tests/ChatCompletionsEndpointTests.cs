@@ -15,6 +15,77 @@ namespace VirtuaAgent.Tests;
 
 public sealed class ChatCompletionsEndpointTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DirectChatUsesCurrentDefaultUnlessExplicit(bool stream)
+    {
+        await using var endpoints = new SqliteModelEndpointStore("Data Source=:memory:");
+        await endpoints.InitializeAsync();
+        await endpoints.SaveAsync(new() { Id = "a", Name = "A", BaseUrl = "http://a.test", UseAsDefaultUpstream = true });
+        await endpoints.SaveAsync(new() { Id = "b", Name = "B", BaseUrl = "http://b.test" });
+        var upstream = new FakeUpstreamClient();
+        await using var factory = FactoryWithEndpoints(endpoints, upstream, new RecordingTraceStore());
+        var client = factory.CreateClient();
+        var request = new ChatCompletionRequest
+        {
+            Model = "local-model", Stream = stream,
+            Messages = [new ChatMessageDto { Role = "user", Content = "hello" }]
+        };
+
+        (await client.PostAsJsonAsync("/v1/chat/completions", request, JsonOptions.Default)).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/v1/chat/completions", request with { EndpointId = "b" }, JsonOptions.Default)).EnsureSuccessStatusCode();
+        await endpoints.SaveAsync(new() { Id = "b", Name = "B", BaseUrl = "http://b.test", UseAsDefaultUpstream = true });
+        (await client.PostAsJsonAsync("/v1/chat/completions", request, JsonOptions.Default)).EnsureSuccessStatusCode();
+        var unknown = await client.PostAsJsonAsync("/v1/chat/completions", request with { EndpointId = "missing" }, JsonOptions.Default);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Equal(new[] { "a", "b", "b" }, upstream.EndpointIds);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MissingDefaultReturnsSetupErrorAndTerminatesRun(bool pipeline, bool stream)
+    {
+        await using var endpoints = new SqliteModelEndpointStore("Data Source=:memory:");
+        await endpoints.InitializeAsync();
+        var tracing = new RecordingTraceStore();
+        var upstream = new FakeUpstreamClient();
+        await using var factory = FactoryWithEndpoints(endpoints, upstream, tracing);
+        var request = new ChatCompletionRequest
+        {
+            Model = "local-model", Stream = stream,
+            Messages = [new ChatMessageDto { Role = "user", Content = "hello" }],
+            Orchestration = pipeline ? new OrchestrationRequestDto
+            {
+                Pipeline = new PipelineRequestDto { Stages = [new PipelineStageRequestDto { Type = "single_agent" }] }
+            } : null
+        };
+        var response = await factory.CreateClient().PostAsJsonAsync("/v1/chat/completions", request, JsonOptions.Default);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(pipeline && stream ? HttpStatusCode.OK : HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("default_upstream_not_configured", body, StringComparison.Ordinal);
+        Assert.Contains("Set a default upstream endpoint in Settings or specify an endpoint.", body, StringComparison.Ordinal);
+        if (pipeline && stream) Assert.Contains("data: [DONE]", body, StringComparison.Ordinal);
+        Assert.Contains("default_upstream_not_configured", Assert.Single(tracing.Errors), StringComparison.Ordinal);
+        Assert.Empty(upstream.Requests);
+    }
+
+    private static WebApplicationFactory<Program> FactoryWithEndpoints(
+        IModelEndpointStore endpoints, IOpenAiCompatibleUpstreamClient upstream, ITraceStore traceStore) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IModelEndpointStore>();
+                services.AddSingleton(endpoints);
+                services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                services.AddSingleton(upstream);
+                services.RemoveAll<ITraceStore>();
+                services.AddSingleton(traceStore);
+            }));
+
     [Fact]
     public async Task PostChatCompletionsReturnsOpenAiResponseWithVirtuaAgentHeaders()
     {
@@ -24,6 +95,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient());
                     services.AddSingleton<ITraceStore>(new RecordingTraceStore());
@@ -56,6 +128,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.RemoveAll<IModelEndpointStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(upstream);
@@ -124,6 +197,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient());
                     services.AddSingleton<ITraceStore>(traceStore);
@@ -164,6 +238,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient());
                     services.AddSingleton<ITraceStore>(new RecordingTraceStore());
@@ -213,6 +288,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient("final answer"));
                     services.AddSingleton<ITraceStore>(traceStore);
@@ -280,6 +356,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeThinkingUpstreamClient());
                     services.AddSingleton<ITraceStore>(traceStore);
@@ -341,6 +418,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient("observations", "draft"));
                 });
             });
@@ -409,6 +487,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(upstream);
                     services.AddSingleton<ITraceStore>(new RecordingTraceStore());
@@ -462,6 +541,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(upstream);
                     services.AddSingleton<ITraceStore>(new RecordingTraceStore());
@@ -527,6 +607,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.RemoveAll<IPipelineModelStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(upstream);
@@ -566,6 +647,7 @@ public sealed class ChatCompletionsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<ITraceStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient());
                     services.AddSingleton<ITraceStore>(new RecordingTraceStore());
@@ -592,11 +674,12 @@ public sealed class ChatCompletionsEndpointTests
         public List<ChatCompletionRequest> Requests { get; } = [];
         public List<string> EndpointIds { get; } = [];
 
-        public Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default) =>
+        public Task<ModelListResponse> ListModelsAsync(ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ModelListResponse());
 
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default)
+        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
         {
+            EndpointIds.Add(endpoint.Id);
             Requests.Add(request);
             var answer = answers.Length == 0 ? "answer" : answers[_index++];
             return Task.FromResult(new ChatCompletionResponse
@@ -616,16 +699,14 @@ public sealed class ChatCompletionsEndpointTests
             });
         }
 
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
+        public async Task StreamChatAsync(ChatCompletionRequest request, Stream output, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
         {
             EndpointIds.Add(endpoint.Id);
-            return ChatAsync(request, cancellationToken);
+            Requests.Add(request);
+            await output.WriteAsync("data: [DONE]\n\n"u8.ToArray(), cancellationToken);
         }
 
-        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public async Task StreamChatAsync(ChatCompletionRequest request, Func<string, CancellationToken, Task> onDataAsync, CancellationToken cancellationToken = default)
+        public async Task StreamChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, Func<string, CancellationToken, Task> onDataAsync, CancellationToken cancellationToken = default)
         {
             Requests.Add(request);
             var answer = answers.Length == 0 ? "answer" : answers[_index++];
@@ -638,6 +719,7 @@ public sealed class ChatCompletionsEndpointTests
 
     private sealed class RecordingTraceStore : ITraceStore
     {
+        public List<string> Errors { get; } = [];
         public List<RunRecord> Runs { get; } = [];
         public List<ReasoningRecord> Reasonings { get; } = [];
 
@@ -654,7 +736,11 @@ public sealed class ChatCompletionsEndpointTests
             return Task.CompletedTask;
         }
         public Task CompleteRunAsync(string runId, string responseJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task FailRunAsync(string runId, string errorJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task FailRunAsync(string runId, string errorJson, CancellationToken cancellationToken = default)
+        {
+            Errors.Add(errorJson);
+            return Task.CompletedTask;
+        }
         public Task<RunRecord?> GetRunAsync(string runId, CancellationToken cancellationToken = default) => Task.FromResult<RunRecord?>(null);
         public Task<IReadOnlyList<RunRecord>> ListRunsAsync(string? status, string? clientId, int limit, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<RunRecord>>([]);
         public Task<int> ClearRunsAsync(CancellationToken cancellationToken = default) => Task.FromResult(0);
@@ -662,16 +748,16 @@ public sealed class ChatCompletionsEndpointTests
 
     private sealed class FakeThinkingUpstreamClient : IOpenAiCompatibleUpstreamClient
     {
-        public Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default) =>
+        public Task<ModelListResponse> ListModelsAsync(ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ModelListResponse());
 
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default) =>
+        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, CancellationToken cancellationToken = default) =>
+        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public async Task StreamChatAsync(ChatCompletionRequest request, Func<string, CancellationToken, Task> onDataAsync, CancellationToken cancellationToken = default)
+        public async Task StreamChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, Func<string, CancellationToken, Task> onDataAsync, CancellationToken cancellationToken = default)
         {
             await onDataAsync("""{"id":"chatcmpl_test","object":"chat.completion.chunk","created":1,"model":"local-model","choices":[{"index":0,"delta":{"content":"<think>hidden "},"finish_reason":null}]}""", cancellationToken);
             await onDataAsync("""{"id":"chatcmpl_test","object":"chat.completion.chunk","created":1,"model":"local-model","choices":[{"index":0,"delta":{"content":"thought</think>final answer"},"finish_reason":null}]}""", cancellationToken);

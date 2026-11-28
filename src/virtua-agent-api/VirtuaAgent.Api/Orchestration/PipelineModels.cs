@@ -51,6 +51,9 @@ public sealed record PipelineContext(string RunId, List<ChatMessageDto> Original
 
 public sealed class PipelineValidationException(string message, string param, string code) : Exception(message)
 {
+    internal static PipelineValidationException MissingDefaultUpstream(string param) =>
+        new("Set a default upstream endpoint in Settings or specify an endpoint.", param, "default_upstream_not_configured");
+
     public string Param { get; } = param;
     public string Code { get; } = code;
 }

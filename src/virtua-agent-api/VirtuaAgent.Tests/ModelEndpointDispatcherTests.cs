@@ -72,11 +72,8 @@ public sealed class ModelEndpointDispatcherTests
     {
         public List<string> EndpointIds { get; } = [];
 
-        public Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default) =>
+        public Task<ModelListResponse> ListModelsAsync(ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ModelListResponse());
-
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
 
         public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
         {
@@ -84,7 +81,7 @@ public sealed class ModelEndpointDispatcherTests
             return Task.FromResult(Response("http answer"));
         }
 
-        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, CancellationToken cancellationToken = default) =>
+        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

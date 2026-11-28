@@ -165,9 +165,6 @@ public sealed class ModelEndpointsEndpointTests
     {
         public List<string> EndpointIds { get; } = [];
 
-        public Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
         public Task<ModelListResponse> ListModelsAsync(ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
         {
             EndpointIds.Add(endpoint.Id);
@@ -177,10 +174,10 @@ public sealed class ModelEndpointsEndpointTests
             });
         }
 
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default) =>
+        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, CancellationToken cancellationToken = default) =>
+        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

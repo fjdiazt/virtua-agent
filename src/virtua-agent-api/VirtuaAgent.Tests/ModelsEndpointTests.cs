@@ -5,6 +5,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using RichardSzalay.MockHttp;
+using VirtuaAgent.ModelEndpoints;
 using VirtuaAgent.PipelineModels;
 using VirtuaAgent.OpenAi;
 using VirtuaAgent.Upstream;
@@ -14,6 +17,46 @@ namespace VirtuaAgent.Tests;
 public sealed class ModelsEndpointTests
 {
     [Fact]
+    public async Task ModelDiscoveryWorksWithoutADefaultAndTracksEndpointEdits()
+    {
+        await using var endpoints = new SqliteModelEndpointStore("Data Source=:memory:");
+        await endpoints.InitializeAsync();
+        using var mock = new MockHttpMessageHandler();
+        mock.Expect("http://a.test/v1/models").WithHeaders("Authorization", "Bearer key-a")
+            .Respond("application/json", """{"data":[{"id":"from-a"}]}""");
+        mock.Expect("http://a-edited.test/v1/models").WithHeaders("Authorization", "Bearer edited-key")
+            .Respond("application/json", """{"data":[{"id":"from-edited-a"}]}""");
+        mock.Expect("http://b.test/v1/models").WithHeaders("Authorization", "Bearer key-b")
+            .Respond("application/json", """{"data":[{"id":"from-b"}]}""");
+        mock.Expect("http://b.test/v1/models").Respond(HttpStatusCode.ServiceUnavailable);
+
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IModelEndpointStore>();
+                services.AddSingleton<IModelEndpointStore>(endpoints);
+                services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                services.AddSingleton<IOpenAiCompatibleUpstreamClient>(
+                    new OpenAiCompatibleUpstreamClient(new HttpClient(mock), Options.Create(new UpstreamOptions())));
+            }));
+        var client = factory.CreateClient();
+        async Task<List<ModelDto>> GetModels() =>
+            (await client.GetFromJsonAsync<ModelListResponse>("/v1/models", JsonOptions.Default))!.Data;
+
+        Assert.Contains(await GetModels(), model => model.Id == "virtua-agent-test");
+        await endpoints.SaveAsync(new() { Id = "a", Name = "A", BaseUrl = "http://a.test", ApiKey = "key-a", UseAsDefaultUpstream = true });
+        var selectedModels = await GetModels();
+        Assert.Contains(selectedModels, model => model.Id == "from-a");
+        Assert.Contains(selectedModels, model => model.Id == "virtua-agent-test");
+        await endpoints.SaveAsync(new() { Id = "a", Name = "A", BaseUrl = "http://a-edited.test", ApiKey = "edited-key" });
+        Assert.Contains(await GetModels(), model => model.Id == "from-edited-a");
+        await endpoints.SaveAsync(new() { Id = "b", Name = "B", BaseUrl = "http://b.test", ApiKey = "key-b", UseAsDefaultUpstream = true });
+        Assert.Contains(await GetModels(), model => model.Id == "from-b");
+        Assert.Equal(HttpStatusCode.BadGateway, (await client.GetAsync("/v1/models")).StatusCode);
+        mock.VerifyNoOutstandingExpectation();
+    }
+
+    [Fact]
     public async Task GetModelsProxiesUpstreamModels()
     {
         await using var factory = new WebApplicationFactory<Program>()
@@ -22,6 +65,7 @@ public sealed class ModelsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient());
                 });
             });
@@ -52,6 +96,7 @@ public sealed class ModelsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient());
                 });
             });
@@ -83,6 +128,7 @@ public sealed class ModelsEndpointTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.RemoveAll<IOpenAiCompatibleUpstreamClient>();
+                    TestDefaultUpstream.Register(services);
                     services.RemoveAll<IPipelineModelStore>();
                     services.AddSingleton<IOpenAiCompatibleUpstreamClient>(new FakeUpstreamClient());
                     services.AddSingleton<IPipelineModelStore>(store);
@@ -99,16 +145,16 @@ public sealed class ModelsEndpointTests
 
     private sealed class FakeUpstreamClient : IOpenAiCompatibleUpstreamClient
     {
-        public Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default) =>
+        public Task<ModelListResponse> ListModelsAsync(ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ModelListResponse
             {
                 Data = [new ModelDto { Id = "local-model", OwnedBy = "local" }]
             });
 
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default) =>
+        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, CancellationToken cancellationToken = default) =>
+        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

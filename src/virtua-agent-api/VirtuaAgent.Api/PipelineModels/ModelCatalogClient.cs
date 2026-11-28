@@ -1,18 +1,20 @@
+using VirtuaAgent.ModelEndpoints;
+using VirtuaAgent.OpenAi;
 using VirtuaAgent.Upstream;
 
 namespace VirtuaAgent.PipelineModels;
 
 public sealed class ModelCatalogClient(
     IOpenAiCompatibleUpstreamClient upstreamClient,
+    IModelEndpointStore endpoints,
     PipelinePresetCatalog presetCatalog)
 {
-    public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken = default)
+    public async Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default)
     {
-        var models = await upstreamClient.ListModelsAsync(cancellationToken);
-        var merged = await presetCatalog.AddToAsync(models, cancellationToken);
-        return merged.Data
-            .Select(model => model.Id)
-            .Where(id => !string.IsNullOrWhiteSpace(id))
-            .ToList();
+        var endpoint = await endpoints.GetDefaultUpstreamAsync(cancellationToken);
+        var models = endpoint is null
+            ? new ModelListResponse()
+            : await upstreamClient.ListModelsAsync(endpoint, cancellationToken);
+        return await presetCatalog.AddToAsync(models, cancellationToken);
     }
 }

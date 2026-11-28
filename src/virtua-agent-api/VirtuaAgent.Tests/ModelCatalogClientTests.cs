@@ -1,5 +1,6 @@
 using VirtuaAgent.PipelineModels;
 using VirtuaAgent.OpenAi;
+using VirtuaAgent.ModelEndpoints;
 using VirtuaAgent.Upstream;
 
 namespace VirtuaAgent.Tests;
@@ -19,26 +20,27 @@ public sealed class ModelCatalogClientTests
             }
         });
         var catalog = new PipelinePresetCatalog([], store);
-        var client = new ModelCatalogClient(new FakeUpstreamClient(), catalog);
+        await using var endpoints = TestDefaultUpstream.CreateStore();
+        var client = new ModelCatalogClient(new FakeUpstreamClient(), endpoints, catalog);
 
         var models = await client.ListModelsAsync();
 
-        Assert.Contains("local-model", models);
-        Assert.Contains("virtua-agent/editor", models);
+        Assert.Contains(models.Data, model => model.Id == "local-model");
+        Assert.Contains(models.Data, model => model.Id == "virtua-agent/editor");
     }
 
     private sealed class FakeUpstreamClient : IOpenAiCompatibleUpstreamClient
     {
-        public Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default) =>
+        public Task<ModelListResponse> ListModelsAsync(ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ModelListResponse
             {
                 Data = [new ModelDto { Id = "local-model", OwnedBy = "local" }]
             });
 
-        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default) =>
+        public Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, CancellationToken cancellationToken = default) =>
+        public Task StreamChatAsync(ChatCompletionRequest request, Stream output, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

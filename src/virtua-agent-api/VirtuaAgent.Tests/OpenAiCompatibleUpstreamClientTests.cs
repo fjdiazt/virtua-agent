@@ -22,10 +22,10 @@ public sealed class OpenAiCompatibleUpstreamClientTests
             """);
 
         var client = new OpenAiCompatibleUpstreamClient(
-            new HttpClient(mock) { BaseAddress = new Uri("http://upstream.test") },
+            new HttpClient(mock),
             Options.Create(new UpstreamOptions()));
 
-        var response = await client.ListModelsAsync();
+        var response = await client.ListModelsAsync(TestDefaultUpstream.Endpoint);
 
         Assert.Equal("local-model", response.Data[0].Id);
     }
@@ -47,14 +47,14 @@ public sealed class OpenAiCompatibleUpstreamClientTests
             """);
 
         var client = new OpenAiCompatibleUpstreamClient(
-            new HttpClient(mock) { BaseAddress = new Uri("http://upstream.test") },
+            new HttpClient(mock),
             Options.Create(new UpstreamOptions()));
 
         var response = await client.ChatAsync(new ChatCompletionRequest
         {
             Model = "local-model",
             Messages = [new ChatMessageDto { Role = "user", Content = "hello" }]
-        });
+        }, TestDefaultUpstream.Endpoint);
 
         Assert.Equal("answer", response.Choices[0].Message.Content);
     }
@@ -75,7 +75,7 @@ public sealed class OpenAiCompatibleUpstreamClientTests
             """);
 
         var client = new OpenAiCompatibleUpstreamClient(
-            new HttpClient(mock) { BaseAddress = new Uri("http://upstream.test") },
+            new HttpClient(mock),
             Options.Create(new UpstreamOptions()));
 
         var ex = await Assert.ThrowsAsync<UpstreamRequestException>(() =>
@@ -83,7 +83,7 @@ public sealed class OpenAiCompatibleUpstreamClientTests
             {
                 Model = "local-model",
                 Messages = [new ChatMessageDto { Role = "user", Content = "hello" }]
-            }, Stream.Null));
+            }, Stream.Null, TestDefaultUpstream.Endpoint));
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, ex.StatusCode);
         Assert.Contains("request exceeds the available context size", ex.Message, StringComparison.Ordinal);

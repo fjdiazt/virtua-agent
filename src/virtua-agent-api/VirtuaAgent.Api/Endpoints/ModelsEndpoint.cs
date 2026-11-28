@@ -1,20 +1,17 @@
 using VirtuaAgent.OpenAi;
 using VirtuaAgent.PipelineModels;
-using VirtuaAgent.Upstream;
 
 namespace VirtuaAgent.Endpoints;
 
 public static class ModelsEndpoint
 {
     public static async Task<IResult> ListAsync(
-        IOpenAiCompatibleUpstreamClient upstreamClient,
-        PipelinePresetCatalog presetCatalog,
+        ModelCatalogClient catalog,
         CancellationToken cancellationToken)
     {
         try
         {
-            var models = await upstreamClient.ListModelsAsync(cancellationToken);
-            models = await presetCatalog.AddToAsync(models, cancellationToken);
+            var models = await catalog.ListModelsAsync(cancellationToken);
             return Results.Json(models, JsonOptions.Default);
         }
         catch (Exception ex)

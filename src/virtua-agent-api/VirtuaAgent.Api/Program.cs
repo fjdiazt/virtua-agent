@@ -60,13 +60,13 @@ builder.Services.AddSingleton<IPipelineSettingsStore>(_ =>
 builder.Services.AddHttpClient<IOpenAiCompatibleUpstreamClient, OpenAiCompatibleUpstreamClient>((services, client) =>
 {
     var options = services.GetRequiredService<IOptions<UpstreamOptions>>().Value;
-    client.BaseAddress = new Uri(options.BaseUrl);
     client.Timeout = TimeSpan.FromSeconds(Math.Max(1, options.RequestTimeoutSeconds));
 });
 builder.Services.AddSingleton<ICodexAppServerClient, CodexAppServerClient>();
 builder.Services.AddSingleton<CodexAccountManager>();
 builder.Services.AddSingleton<CodexSubscriptionClient>();
 builder.Services.AddSingleton<ModelEndpointDispatcher>();
+builder.Services.AddTransient<ModelCatalogClient>();
 
 var storageConnectionString = builder.Configuration.GetValue<string>("TraceStore:ConnectionString")
     ?? "Data Source=virtua-agent.db";

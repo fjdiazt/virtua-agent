@@ -18,17 +18,6 @@ public sealed class OpenAiCompatibleUpstreamClient : IOpenAiCompatibleUpstreamCl
         _options = options.Value;
     }
 
-    public async Task<ModelListResponse> ListModelsAsync(CancellationToken cancellationToken = default)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _options.ModelListTimeoutSeconds)));
-
-        using var response = await _httpClient.GetAsync("/v1/models", timeout.Token);
-        response.EnsureSuccessStatusCode();
-
-        return (await response.Content.ReadFromJsonAsync<ModelListResponse>(JsonOptions.Default, cancellationToken))!;
-    }
-
     public async Task<ModelListResponse> ListModelsAsync(ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -41,14 +30,6 @@ public sealed class OpenAiCompatibleUpstreamClient : IOpenAiCompatibleUpstreamCl
         return (await response.Content.ReadFromJsonAsync<ModelListResponse>(JsonOptions.Default, cancellationToken))!;
     }
 
-    public async Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default)
-    {
-        using var response = await _httpClient.PostAsJsonAsync("/v1/chat/completions", request, JsonOptions.Default, cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
-
-        return (await response.Content.ReadFromJsonAsync<ChatCompletionResponse>(JsonOptions.Default, cancellationToken))!;
-    }
-
     public async Task<ChatCompletionResponse> ChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
     {
         using var httpRequest = CreateRequest(HttpMethod.Post, endpoint, "/v1/chat/completions");
@@ -59,14 +40,6 @@ public sealed class OpenAiCompatibleUpstreamClient : IOpenAiCompatibleUpstreamCl
         return (await response.Content.ReadFromJsonAsync<ChatCompletionResponse>(JsonOptions.Default, cancellationToken))!;
     }
 
-    public async Task StreamChatAsync(ChatCompletionRequest request, Stream output, CancellationToken cancellationToken = default)
-    {
-        using var response = await _httpClient.PostAsJsonAsync("/v1/chat/completions", request, JsonOptions.Default, cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
-        await using var upstreamStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        await upstreamStream.CopyToAsync(output, cancellationToken);
-    }
-
     public async Task StreamChatAsync(ChatCompletionRequest request, Stream output, ModelEndpointDefinition endpoint, CancellationToken cancellationToken = default)
     {
         using var httpRequest = CreateRequest(HttpMethod.Post, endpoint, "/v1/chat/completions");
@@ -75,50 +48,6 @@ public sealed class OpenAiCompatibleUpstreamClient : IOpenAiCompatibleUpstreamCl
         await EnsureSuccessAsync(response, cancellationToken);
         await using var upstreamStream = await response.Content.ReadAsStreamAsync(cancellationToken);
         await upstreamStream.CopyToAsync(output, cancellationToken);
-    }
-
-    public async Task StreamChatAsync(ChatCompletionRequest request, Func<string, CancellationToken, Task> onDataAsync, CancellationToken cancellationToken = default)
-    {
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
-        {
-            Content = new StringContent(JsonSerializer.Serialize(request, JsonOptions.Default), Encoding.UTF8, "application/json")
-        };
-        using var response = await _httpClient.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var reader = new StreamReader(stream);
-        var dataLines = new List<string>();
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var line = await reader.ReadLineAsync(cancellationToken);
-            if (line is null)
-            {
-                break;
-            }
-
-            if (line.Length == 0)
-            {
-                if (dataLines.Count > 0)
-                {
-                    await onDataAsync(string.Join('\n', dataLines), cancellationToken);
-                    dataLines.Clear();
-                }
-
-                continue;
-            }
-
-            if (line.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-            {
-                dataLines.Add(line[5..].TrimStart());
-            }
-        }
-
-        if (dataLines.Count > 0)
-        {
-            await onDataAsync(string.Join('\n', dataLines), cancellationToken);
-        }
     }
 
     public async Task StreamChatAsync(ChatCompletionRequest request, ModelEndpointDefinition endpoint, Func<string, CancellationToken, Task> onDataAsync, CancellationToken cancellationToken = default)

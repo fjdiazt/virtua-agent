@@ -52,7 +52,7 @@ public static class ChatCompletionsEndpoint
             if (request.Orchestration?.Pipeline is null)
             {
                 endpoint = await ResolveEndpointAsync(request.EndpointId, modelEndpointStore, cancellationToken);
-                if (endpoint?.Type == ModelEndpointTypes.CodexSubscription)
+                if (endpoint.Type == ModelEndpointTypes.CodexSubscription)
                 {
                     throw new PipelineValidationException(
                         "Codex subscription endpoints can only be used by Virtua Agent pipeline stages.",
@@ -92,23 +92,14 @@ public static class ChatCompletionsEndpoint
             var upstreamRequest = request with { EndpointId = null };
             if (request.Stream == true)
             {
-                if (endpoint is null)
-                {
-                    await upstreamClient.StreamChatAsync(upstreamRequest, httpContext.Response.Body, cancellationToken);
-                }
-                else
-                {
-                    await upstreamClient.StreamChatAsync(upstreamRequest, httpContext.Response.Body, endpoint, cancellationToken);
-                }
+                await upstreamClient.StreamChatAsync(upstreamRequest, httpContext.Response.Body, endpoint!, cancellationToken);
 
                 await traceStore.CompleteRunAsync(runId, """{"streamed":true}""", cancellationToken);
                 await PublishAsync(traceStore, traceHub, runId, "run_completed", $$"""{"run_id":"{{runId}}"}""", store, cancellationToken);
                 return StartedResponseResult.Instance;
             }
 
-            var upstreamResponse = endpoint is null
-                ? await upstreamClient.ChatAsync(upstreamRequest, cancellationToken)
-                : await upstreamClient.ChatAsync(upstreamRequest, endpoint, cancellationToken);
+            var upstreamResponse = await upstreamClient.ChatAsync(upstreamRequest, endpoint!, cancellationToken);
             var response = request.Orchestration?.IncludeVirtuaAgent == true
                 ? upstreamResponse with { VirtuaAgent = new VirtuaAgentResponseDto { RunId = runId, TraceUrl = traceUrl } }
                 : upstreamResponse;
@@ -121,12 +112,6 @@ public static class ChatCompletionsEndpoint
         }
         catch (PipelineValidationException ex)
         {
-            if (httpContext.Response.HasStarted)
-            {
-                await WriteErrorStreamAsync(httpContext.Response, ex.Message, cancellationToken);
-                return StartedResponseResult.Instance;
-            }
-
             var error = new OpenAiErrorResponse(new OpenAiError
             {
                 Message = ex.Message,
@@ -138,6 +123,12 @@ public static class ChatCompletionsEndpoint
             var errorJson = JsonSerializer.Serialize(error, JsonOptions.Default);
             await traceStore.FailRunAsync(runId, errorJson, cancellationToken);
             await PublishAsync(traceStore, traceHub, runId, "run_failed", $$"""{"run_id":"{{runId}}"}""", store, cancellationToken);
+
+            if (httpContext.Response.HasStarted)
+            {
+                await httpContext.Response.WriteAsync($"data: {errorJson}\n\ndata: [DONE]\n\n", cancellationToken);
+                return StartedResponseResult.Instance;
+            }
 
             return Results.Json(error, JsonOptions.Default, statusCode: StatusCodes.Status400BadRequest);
         }
@@ -234,14 +225,15 @@ public static class ChatCompletionsEndpoint
         return ex.Message;
     }
 
-    private static async Task<ModelEndpointDefinition?> ResolveEndpointAsync(
+    private static async Task<ModelEndpointDefinition> ResolveEndpointAsync(
         string? endpointId,
         IModelEndpointStore modelEndpointStore,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(endpointId))
         {
-            return null;
+            return await modelEndpointStore.GetDefaultUpstreamAsync(cancellationToken)
+                ?? throw PipelineValidationException.MissingDefaultUpstream("endpoint_id");
         }
 
         var endpoint = await modelEndpointStore.GetAsync(endpointId, cancellationToken);

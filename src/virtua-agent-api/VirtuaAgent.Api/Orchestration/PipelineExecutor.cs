@@ -6,12 +6,10 @@ using VirtuaAgent.ModelEndpoints;
 using VirtuaAgent.PipelineModels;
 using VirtuaAgent.Settings;
 using VirtuaAgent.Tracing;
-using VirtuaAgent.Upstream;
 
 namespace VirtuaAgent.Orchestration;
 
 public sealed class PipelineExecutor(
-    IOpenAiCompatibleUpstreamClient upstreamClient,
     ModelEndpointDispatcher endpointDispatcher,
     IModelEndpointStore modelEndpointStore,
     IPipelineSettingsStore pipelineSettingsStore,
@@ -25,6 +23,7 @@ public sealed class PipelineExecutor(
         CancellationToken cancellationToken = default)
     {
         var pipeline = Compile(request);
+        var defaultUpstream = new Lazy<Task<ModelEndpointDefinition?>>(() => modelEndpointStore.GetDefaultUpstreamAsync(cancellationToken));
         var settings = await pipelineSettingsStore.GetAsync(cancellationToken);
         var context = new PipelineContext(runId, request.Messages);
         ChatCompletionResponse? lastResponse = null;
@@ -39,21 +38,19 @@ public sealed class PipelineExecutor(
                 await PublishAsync(runId, "stage_started", new { stage_index = executionIndex, stage_type = stage.Type, stage_name = stage.Name }, store, cancellationToken);
                 var agent = SelectAgent(stage, random);
                 var stageRequest = BuildSingleAgentRequest(request, context, pipeline, stage, agent, executionIndex, settings.PipelineProtocol);
-                var endpoint = await ResolveEndpointAsync(agent?.EndpointId ?? pipeline.DefaultEndpointId, $"orchestration.pipeline.stages[{stageIndex}].agent.endpoint_id", cancellationToken);
+                var endpoint = await ResolveEndpointAsync(agent?.EndpointId ?? pipeline.DefaultEndpointId, defaultUpstream, $"orchestration.pipeline.stages[{stageIndex}].agent.endpoint_id", cancellationToken);
                 var normalized = NormalizeCodexRequest(stageRequest, endpoint);
                 stageRequest = normalized.Request;
                 await PublishAsync(runId, "agent_request", new
                 {
                     stage_index = executionIndex,
-                    endpoint_id = endpoint?.Id,
+                    endpoint_id = endpoint.Id,
                     model = stageRequest.Model,
                     instructions_preview = PreviewInstructions(stage.Instructions),
                     ignored_parameters = normalized.IgnoredParameters
                 }, store, cancellationToken);
 
-                lastResponse = endpoint is null
-                    ? await upstreamClient.ChatAsync(stageRequest, cancellationToken)
-                    : await endpointDispatcher.ChatAsync(stageRequest, endpoint, cancellationToken);
+                lastResponse = await endpointDispatcher.ChatAsync(stageRequest, endpoint, cancellationToken);
                 context.CurrentAnswer = lastResponse.Choices.FirstOrDefault()?.Message.Content.AsText() ?? "";
                 context.CurrentAnswerLabel = BuildStageOutputLabel(stageIndex, repeatIndex, stage);
 
@@ -79,6 +76,7 @@ public sealed class PipelineExecutor(
         CancellationToken cancellationToken = default)
     {
         var pipeline = Compile(request);
+        var defaultUpstream = new Lazy<Task<ModelEndpointDefinition?>>(() => modelEndpointStore.GetDefaultUpstreamAsync(cancellationToken));
         var settings = await pipelineSettingsStore.GetAsync(cancellationToken);
         var context = new PipelineContext(runId, request.Messages);
         ChatCompletionResponse? lastResponse = null;
@@ -93,13 +91,13 @@ public sealed class PipelineExecutor(
                 await PublishAsync(runId, "stage_started", new { stage_index = executionIndex, stage_type = stage.Type, stage_name = stage.Name }, store, cancellationToken);
                 var agent = SelectAgent(stage, random);
                 var stageRequest = BuildSingleAgentRequest(request, context, pipeline, stage, agent, executionIndex, settings.PipelineProtocol) with { Stream = true };
-                var endpoint = await ResolveEndpointAsync(agent?.EndpointId ?? pipeline.DefaultEndpointId, $"orchestration.pipeline.stages[{stageIndex}].agent.endpoint_id", cancellationToken);
+                var endpoint = await ResolveEndpointAsync(agent?.EndpointId ?? pipeline.DefaultEndpointId, defaultUpstream, $"orchestration.pipeline.stages[{stageIndex}].agent.endpoint_id", cancellationToken);
                 var normalized = NormalizeCodexRequest(stageRequest, endpoint);
                 stageRequest = normalized.Request;
                 await PublishAsync(runId, "agent_request", new
                 {
                     stage_index = executionIndex,
-                    endpoint_id = endpoint?.Id,
+                    endpoint_id = endpoint.Id,
                     model = stageRequest.Model,
                     instructions_preview = PreviewInstructions(stage.Instructions),
                     ignored_parameters = normalized.IgnoredParameters
@@ -171,14 +169,7 @@ public sealed class PipelineExecutor(
                     }
                 };
 
-                if (endpoint is null)
-                {
-                    await upstreamClient.StreamChatAsync(stageRequest, onDataAsync, cancellationToken);
-                }
-                else
-                {
-                    await endpointDispatcher.StreamChatAsync(stageRequest, endpoint, onDataAsync, cancellationToken);
-                }
+                await endpointDispatcher.StreamChatAsync(stageRequest, endpoint, onDataAsync, cancellationToken);
 
                 stageContent += thinkExtractor.Complete();
                 context.CurrentAnswer = stageContent.Trim();
@@ -430,11 +421,12 @@ public sealed class PipelineExecutor(
         }, ignored.ToArray());
     }
 
-    private async Task<ModelEndpointDefinition?> ResolveEndpointAsync(string? endpointId, string param, CancellationToken cancellationToken)
+    private async Task<ModelEndpointDefinition> ResolveEndpointAsync(
+        string? endpointId, Lazy<Task<ModelEndpointDefinition?>> defaultUpstream, string param, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(endpointId))
         {
-            return null;
+            return await defaultUpstream.Value ?? throw PipelineValidationException.MissingDefaultUpstream(param);
         }
 
         var endpoint = await modelEndpointStore.GetAsync(endpointId, cancellationToken);
