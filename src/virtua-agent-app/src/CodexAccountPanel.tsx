@@ -169,8 +169,8 @@ export function CodexAccountPanel({ endpointId }: { endpointId: string }) {
                 <Text>{account?.plan_type ?? 'Unknown'}</Text>
               </Box>
               <Group>
-                <Button variant="light" leftSection={<IconArrowsExchange size={16} />} loading={command === 'switch'} onClick={() => setConfirmation('switch')}>Switch account</Button>
-                <Button color="red" variant="subtle" leftSection={<IconLogout size={16} />} loading={command === 'logout'} onClick={() => setConfirmation('logout')}>Sign out</Button>
+                <Button variant="light" leftSection={<IconArrowsExchange size={16} />} loading={command === 'switch'} disabled={busy} onClick={() => setConfirmation('switch')}>Switch account</Button>
+                <Button color="red" variant="subtle" leftSection={<IconLogout size={16} />} loading={command === 'logout'} disabled={busy} onClick={() => setConfirmation('logout')}>Sign out</Button>
               </Group>
             </Group>
           )}
@@ -184,7 +184,7 @@ export function CodexAccountPanel({ endpointId }: { endpointId: string }) {
             </Alert>
           )}
           <Divider />
-          <EndpointModels key={modelEndpointId ?? 'unavailable'} endpointId={modelEndpointId} onError={() => void refresh()} />
+          <EndpointModels key={modelEndpointId ?? 'unavailable'} endpointId={modelEndpointId} disabled={busy} onError={() => void refresh()} />
         </Stack>
       </Paper>
 

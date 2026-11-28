@@ -3,7 +3,7 @@ import { Badge, Button, Group, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { listEndpointModels } from './api';
 
-export function EndpointModels({ endpointId, onError }: { endpointId?: string; onError?: () => void }) {
+export function EndpointModels({ endpointId, disabled, onError }: { endpointId?: string; disabled?: boolean; onError?: () => void }) {
   const [models, setModels] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -46,7 +46,7 @@ export function EndpointModels({ endpointId, onError }: { endpointId?: string; o
     <Stack gap="xs">
       <Group justify="space-between">
         <Text fw={600}>Models</Text>
-        <Button variant="light" loading={loading} disabled={!endpointId} onClick={() => void refresh(true)}>Refresh models</Button>
+        <Button variant="light" loading={loading} disabled={!endpointId || disabled} onClick={() => void refresh(true)}>Refresh models</Button>
       </Group>
       {models && models.length > 0 && (
         <Group gap={6}>{models.map((model) => <Badge key={model} variant="light">{model}</Badge>)}</Group>
