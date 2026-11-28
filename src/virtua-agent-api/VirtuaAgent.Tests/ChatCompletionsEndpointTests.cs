@@ -697,6 +697,9 @@ public sealed class ChatCompletionsEndpointTests
 
     private sealed class InMemoryModelEndpointStore(params ModelEndpointDefinition[] endpoints) : IModelEndpointStore
     {
+        public Task<ModelEndpointDefinition?> GetDefaultUpstreamAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<ModelEndpointDefinition?>(null);
+
         private readonly Dictionary<string, ModelEndpointDefinition> _endpoints = endpoints.ToDictionary(endpoint => endpoint.Id, StringComparer.OrdinalIgnoreCase);
 
         public Task<IReadOnlyList<ModelEndpointDefinition>> ListAsync(CancellationToken cancellationToken = default) =>

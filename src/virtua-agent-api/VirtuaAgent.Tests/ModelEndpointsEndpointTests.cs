@@ -13,6 +13,33 @@ namespace VirtuaAgent.Tests;
 public sealed class ModelEndpointsEndpointTests
 {
     [Fact]
+    public async Task EndpointResponsesDeriveTheDefaultBadge()
+    {
+        await using var store = new SqliteModelEndpointStore("Data Source=:memory:");
+        await store.InitializeAsync();
+        await using var factory = FactoryWith(store);
+        var client = factory.CreateClient();
+        var selected = await client.PostAsJsonAsync("/v1/model-endpoints",
+            new { id = "a", name = "A", base_url = "http://localhost:8080", api_key = "test-key", use_as_default_upstream = true });
+        selected.EnsureSuccessStatusCode();
+        var saved = await selected.Content.ReadAsStringAsync();
+        Assert.Contains("\"is_default_upstream\":true", saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("test-key", saved, StringComparison.Ordinal);
+
+        (await client.PostAsJsonAsync("/v1/model-endpoints",
+            new { id = "a", name = "A edited", base_url = "http://localhost:8080" })).EnsureSuccessStatusCode();
+        var codex = await client.PostAsJsonAsync("/v1/model-endpoints",
+            new { id = "builtin:codex", name = "Codex", type = "codex_subscription", use_as_default_upstream = true });
+        Assert.Equal(HttpStatusCode.Conflict, codex.StatusCode);
+        Assert.Contains("managed_codex_endpoint", await codex.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var json = await client.GetStringAsync("/v1/model-endpoints");
+        Assert.DoesNotContain("test-key", json, StringComparison.Ordinal);
+        using var list = System.Text.Json.JsonDocument.Parse(json);
+        var marked = Assert.Single(list.RootElement.EnumerateArray(), row => row.GetProperty("is_default_upstream").GetBoolean());
+        Assert.Equal("a", marked.GetProperty("id").GetString());
+    }
+
+    [Fact]
     public async Task ListMarksOneCodexEndpointAndProtectsAllCodexIds()
     {
         var store = new InMemoryModelEndpointStore();
@@ -170,6 +197,9 @@ public sealed class ModelEndpointsEndpointTests
 
     private sealed class InMemoryModelEndpointStore : IModelEndpointStore
     {
+        public Task<ModelEndpointDefinition?> GetDefaultUpstreamAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<ModelEndpointDefinition?>(null);
+
         private readonly Dictionary<string, ModelEndpointDefinition> _endpoints = new(StringComparer.OrdinalIgnoreCase);
 
         public Task<IReadOnlyList<ModelEndpointDefinition>> ListAsync(CancellationToken cancellationToken = default) =>

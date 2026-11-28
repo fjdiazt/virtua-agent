@@ -1,10 +1,90 @@
 using Microsoft.Data.Sqlite;
 using VirtuaAgent.ModelEndpoints;
+using VirtuaAgent.Settings;
 
 namespace VirtuaAgent.Tests;
 
 public sealed class SqliteModelEndpointStoreTests
 {
+    [Fact]
+    public async Task SaveDefaultUpstreamSupportsGeneratedIdsAndPreservesOtherSettings()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"virtua-agent-endpoints-{Guid.NewGuid():N}.db");
+        var connectionString = $"Data Source={path};Pooling=False";
+        try
+        {
+            await using var settings = new SqlitePipelineSettingsStore(connectionString);
+            await settings.InitializeAsync();
+            await settings.SaveAsync(new() { PipelineProtocol = "Keep this protocol" });
+            await using var store = new SqliteModelEndpointStore(connectionString);
+            await store.InitializeAsync();
+            await store.SaveAsync(HttpEndpoint("legacy"));
+            Assert.Null(await store.GetDefaultUpstreamAsync());
+            var created = await store.SaveAsync(HttpEndpoint(null, true));
+            await using var reopened = new SqliteModelEndpointStore(connectionString);
+            await reopened.InitializeAsync();
+            Assert.StartsWith("endpoint_", created.Id);
+            Assert.Equal(created.Id, (await reopened.GetDefaultUpstreamAsync())?.Id);
+            Assert.NotNull(await reopened.GetAsync("legacy"));
+            Assert.Equal("Keep this protocol", (await settings.GetAsync()).PipelineProtocol);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task DefaultUpstreamChangesAreAtomicAndConditional()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"virtua-agent-endpoints-{Guid.NewGuid():N}.db");
+        var connectionString = $"Data Source={path};Pooling=False";
+        try
+        {
+            await using var first = new SqliteModelEndpointStore(connectionString);
+            await using var second = new SqliteModelEndpointStore(connectionString);
+            await first.InitializeAsync();
+            await first.SaveAsync(HttpEndpoint("a", true));
+            await second.SaveAsync(HttpEndpoint("b", true));
+            await first.SaveAsync(HttpEndpoint("a", false));
+            await second.SaveAsync(HttpEndpoint("b") with { Name = "Still default" });
+            Assert.Equal("Still default", (await first.GetDefaultUpstreamAsync())?.Name);
+            await second.SaveAsync(HttpEndpoint("b", false));
+            Assert.Null(await first.GetDefaultUpstreamAsync());
+            await Task.WhenAll(Task.Run(() => first.SaveAsync(HttpEndpoint("a", true))),
+                Task.Run(() => second.SaveAsync(HttpEndpoint("b", true))));
+            var selected = Assert.IsType<ModelEndpointDefinition>(await first.GetDefaultUpstreamAsync());
+            Assert.Contains(selected.Id, new[] { "a", "b" });
+            await first.DeleteAsync(selected.Id);
+            Assert.Null(await second.GetDefaultUpstreamAsync());
+
+            await first.SaveAsync(HttpEndpoint("a", true));
+            await second.SaveAsync(HttpEndpoint("b"));
+            await using var db = new SqliteConnection(connectionString);
+            await db.OpenAsync();
+            await using var trigger = db.CreateCommand();
+            trigger.CommandText = """
+                CREATE TRIGGER fail_default BEFORE UPDATE ON app_settings
+                WHEN NEW.key = 'default_upstream_endpoint_id'
+                BEGIN SELECT RAISE(ABORT, 'test rollback'); END;
+                """;
+            await trigger.ExecuteNonQueryAsync();
+            await Assert.ThrowsAsync<SqliteException>(() =>
+                second.SaveAsync(HttpEndpoint("b", true) with { Name = "Must roll back" }));
+            Assert.Equal("Endpoint b", (await first.GetAsync("b"))?.Name);
+            Assert.Equal("a", (await second.GetDefaultUpstreamAsync())?.Id);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static SaveModelEndpointRequest HttpEndpoint(string? id, bool? useAsDefault = null) => new()
+    {
+        Id = id, Name = $"Endpoint {id}", BaseUrl = "http://localhost:8080", UseAsDefaultUpstream = useAsDefault
+    };
+
     [Fact]
     public async Task InitializeProvisionsCodexWithoutOverwritingHttpEndpoint()
     {

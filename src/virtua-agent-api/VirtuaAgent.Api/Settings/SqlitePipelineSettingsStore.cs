@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using VirtuaAgent.Storage;
 
 namespace VirtuaAgent.Settings;
 
@@ -23,13 +24,7 @@ public sealed class SqlitePipelineSettingsStore : IPipelineSettingsStore, IAsync
         var connection = await OpenConnectionAsync(cancellationToken);
         await using var cleanup = ConnectionCleanup.Create(connection, _sharedConnection is null);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS app_settings (
-              key TEXT PRIMARY KEY,
-              value TEXT NULL,
-              updated_at TEXT NOT NULL
-            );
-            """;
+        command.CommandText = SqliteAppSettingsSchema.CreateTable;
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

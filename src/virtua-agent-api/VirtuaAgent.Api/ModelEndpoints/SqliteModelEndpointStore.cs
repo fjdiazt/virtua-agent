@@ -1,9 +1,11 @@
 using Microsoft.Data.Sqlite;
+using VirtuaAgent.Storage;
 
 namespace VirtuaAgent.ModelEndpoints;
 
 public sealed class SqliteModelEndpointStore : IModelEndpointStore, IAsyncDisposable
 {
+    private const string DefaultUpstreamKey = "default_upstream_endpoint_id";
     private readonly string _connectionString;
     private readonly SqliteConnection? _sharedConnection;
 
@@ -35,6 +37,9 @@ public sealed class SqliteModelEndpointStore : IModelEndpointStore, IAsyncDispos
               updated_at TEXT NOT NULL
             );
             """;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        command.CommandText = SqliteAppSettingsSchema.CreateTable;
         await command.ExecuteNonQueryAsync(cancellationToken);
 
         await using var columnsCommand = connection.CreateCommand();
@@ -118,6 +123,22 @@ public sealed class SqliteModelEndpointStore : IModelEndpointStore, IAsyncDispos
         return await reader.ReadAsync(cancellationToken) ? ReadEndpoint(reader) : null;
     }
 
+    public async Task<ModelEndpointDefinition?> GetDefaultUpstreamAsync(CancellationToken cancellationToken = default)
+    {
+        var connection = await OpenConnectionAsync(cancellationToken);
+        await using var cleanup = ConnectionCleanup.Create(connection, _sharedConnection is null);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT e.id, e.name, e.type, e.base_url, e.api_key, e.created_at, e.updated_at
+            FROM app_settings s JOIN model_endpoints e ON e.id = s.value
+            WHERE s.key = $key AND e.type = $type;
+            """;
+        Add(command, "$key", DefaultUpstreamKey);
+        Add(command, "$type", ModelEndpointTypes.OpenAiCompatible);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? ReadEndpoint(reader) : null;
+    }
+
     public async Task<ModelEndpointDefinition> SaveAsync(SaveModelEndpointRequest request, CancellationToken cancellationToken = default)
     {
         var id = string.IsNullOrWhiteSpace(request.Id) ? "endpoint_" + Guid.NewGuid().ToString("N") : request.Id.Trim();
@@ -128,14 +149,16 @@ public sealed class SqliteModelEndpointStore : IModelEndpointStore, IAsyncDispos
         var isCodex = type == ModelEndpointTypes.CodexSubscription;
         var baseUrl = isCodex ? "" : (request.BaseUrl ?? "").Trim().TrimEnd('/');
         var now = DateTimeOffset.UtcNow;
-        var existing = await GetAsync(id, cancellationToken);
-        var apiKey = isCodex
-            ? null
-            : request.ApiKey is null ? existing?.ApiKey : NormalizeSecret(request.ApiKey);
+        var eligibleForDefault = type == ModelEndpointTypes.OpenAiCompatible;
+        if (request.UseAsDefaultUpstream == true && !eligibleForDefault)
+            throw new InvalidOperationException("Default upstream must be an OpenAI-compatible endpoint.");
+        var apiKey = !isCodex && request.ApiKey is not null ? NormalizeSecret(request.ApiKey) : null;
 
         var connection = await OpenConnectionAsync(cancellationToken);
         await using var cleanup = ConnectionCleanup.Create(connection, _sharedConnection is null);
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO model_endpoints (id, name, type, base_url, api_key, created_at, updated_at)
             VALUES ($id, $name, $type, $base_url, $api_key, $now, $now)
@@ -143,28 +166,71 @@ public sealed class SqliteModelEndpointStore : IModelEndpointStore, IAsyncDispos
               name = excluded.name,
               type = excluded.type,
               base_url = excluded.base_url,
-              api_key = excluded.api_key,
-              updated_at = excluded.updated_at;
+              api_key = CASE WHEN $keep_key THEN model_endpoints.api_key ELSE excluded.api_key END,
+              updated_at = excluded.updated_at
+            RETURNING id, name, type, base_url, api_key, created_at, updated_at;
             """;
         Add(command, "$id", id);
         Add(command, "$name", name);
         Add(command, "$type", type);
         Add(command, "$base_url", baseUrl);
         Add(command, "$api_key", apiKey);
-        Add(command, "$now", now.ToString("O"));
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        Add(command, "$keep_key", !isCodex && request.ApiKey is null);
+        var timestamp = now.ToString("O");
+        Add(command, "$now", timestamp);
+        ModelEndpointDefinition saved;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken))
+                throw new InvalidOperationException("Endpoint save returned no row.");
+            saved = ReadEndpoint(reader);
+        }
 
-        return (await GetAsync(id, cancellationToken))!;
+        if (request.UseAsDefaultUpstream == true)
+        {
+            await using var select = connection.CreateCommand();
+            select.Transaction = transaction;
+            select.CommandText = """
+                INSERT INTO app_settings (key, value, updated_at) VALUES ($key, $id, $now)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
+                """;
+            Add(select, "$key", DefaultUpstreamKey);
+            Add(select, "$id", id);
+            Add(select, "$now", timestamp);
+            await select.ExecuteNonQueryAsync(cancellationToken);
+        }
+        else if (request.UseAsDefaultUpstream == false || !eligibleForDefault)
+        {
+            await ClearDefaultAsync(transaction, id, cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return saved;
     }
 
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
         var connection = await OpenConnectionAsync(cancellationToken);
         await using var cleanup = ConnectionCleanup.Create(connection, _sharedConnection is null);
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "DELETE FROM model_endpoints WHERE id = $id;";
         Add(command, "$id", id);
-        return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        var deleted = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        if (deleted) await ClearDefaultAsync(transaction, id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return deleted;
+    }
+
+    private static async Task ClearDefaultAsync(SqliteTransaction transaction, string id, CancellationToken cancellationToken)
+    {
+        await using var command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM app_settings WHERE key = $key AND value = $id;";
+        Add(command, "$key", DefaultUpstreamKey);
+        Add(command, "$id", id);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async ValueTask DisposeAsync()

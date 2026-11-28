@@ -8,12 +8,13 @@ public static class ModelEndpointsEndpoint
     public static async Task<IResult> ListAsync(IModelEndpointStore store, CancellationToken cancellationToken)
     {
         var endpoints = await store.ListAsync(cancellationToken);
+        var defaultId = (await store.GetDefaultUpstreamAsync(cancellationToken))?.Id;
         var codex = endpoints
             .Where(endpoint => endpoint.Type == ModelEndpointTypes.CodexSubscription)
             .MinBy(endpoint => endpoint.Id, StringComparer.Ordinal);
         return Results.Json(endpoints.Select(endpoint => endpoint == codex
             ? endpoint.ToDto() with { Name = "Codex", BuiltIn = true }
-            : endpoint.ToDto()), JsonOptions.Default);
+            : endpoint.ToDto() with { IsDefaultUpstream = endpoint.Id == defaultId }), JsonOptions.Default);
     }
 
     public static async Task<IResult> SaveAsync(
@@ -48,7 +49,8 @@ public static class ModelEndpointsEndpoint
         }
 
         var saved = await store.SaveAsync(request with { Type = type }, cancellationToken);
-        return Results.Json(saved.ToDto(), JsonOptions.Default);
+        var defaultId = (await store.GetDefaultUpstreamAsync(cancellationToken))?.Id;
+        return Results.Json(saved.ToDto() with { IsDefaultUpstream = saved.Id == defaultId }, JsonOptions.Default);
     }
 
     public static async Task<IResult> DeleteAsync(string id, IModelEndpointStore store, CancellationToken cancellationToken)

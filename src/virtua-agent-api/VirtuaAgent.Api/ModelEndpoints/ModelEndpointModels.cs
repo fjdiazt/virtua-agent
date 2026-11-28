@@ -33,6 +33,9 @@ public sealed record ModelEndpointDto
 
     [JsonPropertyName("built_in")]
     public bool BuiltIn { get; init; }
+
+    [JsonPropertyName("is_default_upstream")]
+    public bool IsDefaultUpstream { get; init; }
 }
 
 public sealed record SaveModelEndpointRequest
@@ -46,6 +49,9 @@ public sealed record SaveModelEndpointRequest
 
     [JsonPropertyName("api_key")]
     public string? ApiKey { get; init; }
+
+    [JsonPropertyName("use_as_default_upstream")]
+    public bool? UseAsDefaultUpstream { get; init; }
 }
 
 public static class ModelEndpointMapping
