@@ -8,6 +8,7 @@ import {
   Burger,
   Button,
   Card,
+  Checkbox,
   Divider,
   Group,
   Loader,
@@ -964,6 +965,7 @@ function SettingsPage() {
   const [savingPipelineProtocol, setSavingPipelineProtocol] = useState(false);
   const [loadingEndpoints, setLoadingEndpoints] = useState(false);
   const [endpointLoadError, setEndpointLoadError] = useState<string | null>(null);
+  const [savingEndpoint, setSavingEndpoint] = useState(false);
 
   const selected = useMemo(
     () => endpoints.find((endpoint) => endpoint.id === selectedId),
@@ -1050,6 +1052,7 @@ function SettingsPage() {
   }
 
   async function saveEndpoint() {
+    setSavingEndpoint(true);
     try {
       const apiKey = draft.api_key?.trim();
       const saved = await saveModelEndpoint({ ...draft, api_key: apiKey || undefined });
@@ -1058,6 +1061,8 @@ function SettingsPage() {
       setSelectedId(saved.id);
     } catch (error) {
       notifications.show({ color: 'red', message: error instanceof Error ? error.message : 'Failed to save endpoint' });
+    } finally {
+      setSavingEndpoint(false);
     }
   }
 
@@ -1137,6 +1142,7 @@ function SettingsPage() {
                 label={endpoint.name}
                 description={endpoint.type === 'codex_subscription' ? 'Codex subscription' : endpoint.base_url}
                 leftSection={<IconSettings size={18} />}
+                rightSection={endpoint.is_default_upstream && <Badge size="xs" variant="light">Default upstream</Badge>}
                 onClick={() => setSelectedId(endpoint.id)}
               />
             ))}
@@ -1170,13 +1176,23 @@ function SettingsPage() {
                   onChange={(event) => setDraft({ ...draft, api_key: event.currentTarget.value })}
                 />
               </Box>
-              <Group justify="flex-end">
-                <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} disabled={!selectedId} onClick={() => void removeEndpoint()}>
-                  Delete
-                </Button>
-                <Button leftSection={<IconSettings size={16} />} onClick={() => void saveEndpoint()}>
-                  Save endpoint
-                </Button>
+              <Group justify="space-between">
+                <Checkbox
+                  label="Use as default upstream"
+                  checked={draft.use_as_default_upstream ?? selected?.is_default_upstream ?? false}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setDraft({ ...draft, use_as_default_upstream: checked === (selected?.is_default_upstream ?? false) ? undefined : checked });
+                  }}
+                />
+                <Group>
+                  <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} disabled={!selectedId || savingEndpoint} onClick={() => void removeEndpoint()}>
+                    Delete
+                  </Button>
+                  <Button loading={savingEndpoint} leftSection={<IconSettings size={16} />} onClick={() => void saveEndpoint()}>
+                    Save endpoint
+                  </Button>
+                </Group>
               </Group>
               {selected && (
                 <>

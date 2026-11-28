@@ -16,6 +16,7 @@ export type ModelEndpoint = {
   base_url: string | null;
   has_api_key: boolean;
   built_in: boolean;
+  is_default_upstream: boolean;
 };
 
 export type CodexAccountStatus =
@@ -42,6 +43,7 @@ export type SaveModelEndpointRequest = {
   type: ModelEndpointType;
   base_url?: string | null;
   api_key?: string | null;
+  use_as_default_upstream?: boolean;
 };
 
 export type PipelineSettings = {
