@@ -62,12 +62,11 @@ Root `/` redirects to `/app/models`.
 
 ## Configure
 
-Configure upstream and storage in `src/virtua-agent-api/VirtuaAgent.Api/appsettings.json` or `src/virtua-agent-api/VirtuaAgent.Api/appsettings.Development.json`.
+Configure request timeouts and storage in `src/virtua-agent-api/VirtuaAgent.Api/appsettings.json` or `src/virtua-agent-api/VirtuaAgent.Api/appsettings.Development.json`.
 
 ```json
 {
   "Upstream": {
-    "BaseUrl": "http://localhost:8080",
     "RequestTimeoutSeconds": 100
   },
   "TraceStore": {
@@ -77,9 +76,9 @@ Configure upstream and storage in `src/virtua-agent-api/VirtuaAgent.Api/appsetti
 }
 ```
 
-Upstream must expose OpenAI-compatible `/v1/models` and `/v1/chat/completions`.
+In **Settings → Model endpoints**, create or edit an OpenAI-compatible endpoint, check **Use as default upstream**, and click **Save endpoint**. The endpoint must serve `/v1/models` and `/v1/chat/completions`. Later URL or API key edits take effect for new requests without restarting Virtua Agent.
 
-Additional OpenAI-compatible endpoints can be saved from `/app/settings`. Saved endpoints are stored in SQLite and can be selected in Virtua Agent stage forms.
+Virtua Agent stores the default endpoint ID in SQLite. On upgrade, existing endpoints and pipelines remain saved and the global default starts unset. Select it once in Settings. While unset, `/v1/models` lists local pipeline models and chat requests that need an upstream return setup guidance. Pipelines can select their own endpoint or set stage overrides.
 
 Pipeline protocol can also be edited from `/app/settings` or through `/v1/settings`. The saved protocol is stored in SQLite and used by pipeline stages unless a pipeline or stage sets a `protocol` override.
 
@@ -112,7 +111,6 @@ Defaults:
 
 - Host port: `4000`
 - Container port: `8080`
-- Upstream URL: `http://192.168.100.101:8080`
 - SQLite database: `/data/virtua-agent.db` in the `virtua_agent_data` volume
 - Codex credentials: `/codex-home` in the private `codex_home` volume
 - Codex app-server: private Unix socket only; no host port
@@ -121,7 +119,6 @@ Override with `.env` or shell variables:
 
 ```text
 VIRTUA_AGENT_PORT=4000
-UPSTREAM_BASE_URL=http://192.168.100.101:8080
 UPSTREAM_REQUEST_TIMEOUT_SECONDS=100
 ASPNETCORE_ENVIRONMENT=Production
 ```

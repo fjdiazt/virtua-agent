@@ -23,7 +23,6 @@ jobs:
           cat > .env << 'EOF'
           ASPNETCORE_ENVIRONMENT=${{ vars.ASPNETCORE_ENVIRONMENT || 'Production' }}
           VIRTUA_AGENT_PORT=${{ vars.VIRTUA_AGENT_PORT || '4000' }}
-          UPSTREAM_BASE_URL=${{ vars.UPSTREAM_BASE_URL || 'http://192.168.100.101:8080' }}
           UPSTREAM_REQUEST_TIMEOUT_SECONDS=${{ vars.UPSTREAM_REQUEST_TIMEOUT_SECONDS || '100' }}
           EOF
           {

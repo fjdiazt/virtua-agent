@@ -24,7 +24,6 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
       - ASPNETCORE_HTTP_PORTS=8080
-      - Upstream__BaseUrl=${UPSTREAM_BASE_URL:-http://192.168.100.101:8080}
       - Upstream__RequestTimeoutSeconds=${UPSTREAM_REQUEST_TIMEOUT_SECONDS:-100}
       - TraceStore__ConnectionString=Data Source=/data/virtua-agent.db
       - Codex__SocketPath=/run/codex/app-server.sock
