@@ -38,7 +38,8 @@ public sealed class PipelineExecutor(
                 await PublishAsync(runId, "stage_started", new { stage_index = executionIndex, stage_type = stage.Type, stage_name = stage.Name }, store, cancellationToken);
                 var agent = SelectAgent(stage, random);
                 var stageRequest = BuildSingleAgentRequest(request, context, pipeline, stage, agent, executionIndex, settings.PipelineProtocol);
-                var endpoint = await ResolveEndpointAsync(agent?.EndpointId ?? pipeline.DefaultEndpointId, defaultUpstream, $"orchestration.pipeline.stages[{stageIndex}].agent.endpoint_id", cancellationToken);
+                var endpoint = await ResolveEndpointAsync(agent?.EndpointId, pipeline.DefaultEndpointId, defaultUpstream,
+                    $"orchestration.pipeline.stages[{stageIndex}].agent.endpoint_id", cancellationToken);
                 var normalized = NormalizeCodexRequest(stageRequest, endpoint);
                 stageRequest = normalized.Request;
                 await PublishAsync(runId, "agent_request", new
@@ -91,7 +92,8 @@ public sealed class PipelineExecutor(
                 await PublishAsync(runId, "stage_started", new { stage_index = executionIndex, stage_type = stage.Type, stage_name = stage.Name }, store, cancellationToken);
                 var agent = SelectAgent(stage, random);
                 var stageRequest = BuildSingleAgentRequest(request, context, pipeline, stage, agent, executionIndex, settings.PipelineProtocol) with { Stream = true };
-                var endpoint = await ResolveEndpointAsync(agent?.EndpointId ?? pipeline.DefaultEndpointId, defaultUpstream, $"orchestration.pipeline.stages[{stageIndex}].agent.endpoint_id", cancellationToken);
+                var endpoint = await ResolveEndpointAsync(agent?.EndpointId, pipeline.DefaultEndpointId, defaultUpstream,
+                    $"orchestration.pipeline.stages[{stageIndex}].agent.endpoint_id", cancellationToken);
                 var normalized = NormalizeCodexRequest(stageRequest, endpoint);
                 stageRequest = normalized.Request;
                 await PublishAsync(runId, "agent_request", new
@@ -422,8 +424,10 @@ public sealed class PipelineExecutor(
     }
 
     private async Task<ModelEndpointDefinition> ResolveEndpointAsync(
-        string? endpointId, Lazy<Task<ModelEndpointDefinition?>> defaultUpstream, string param, CancellationToken cancellationToken)
+        string? stageEndpointId, string? pipelineEndpointId, Lazy<Task<ModelEndpointDefinition?>> defaultUpstream,
+        string param, CancellationToken cancellationToken)
     {
+        var endpointId = string.IsNullOrWhiteSpace(stageEndpointId) ? pipelineEndpointId : stageEndpointId;
         if (string.IsNullOrWhiteSpace(endpointId))
         {
             return await defaultUpstream.Value ?? throw PipelineValidationException.MissingDefaultUpstream(param);

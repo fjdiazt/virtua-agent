@@ -981,7 +981,7 @@ public sealed class PipelineExecutorTests
             Stages =
             [
                 new() { Type = "single_agent", Agent = new() { EndpointId = "stage" } },
-                new() { Type = "single_agent", Instructions = "Continue." }
+                new() { Type = "single_agent", Instructions = "Continue.", Agent = new() { EndpointId = " " } }
             ]
         };
         var request = new ChatCompletionRequest
