@@ -1,16 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Badge, Button, Group, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { listEndpointModels } from './api';
 
 export function EndpointModels({ endpointId, onError }: { endpointId?: string; onError?: () => void }) {
-  const [models, setModels] = useState<string[]>([]);
+  const [models, setModels] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
 
-  useEffect(() => () => request.current?.abort(), []);
+  const loadModels = useEffectEvent(() => {
+    if (!request.current) void refresh(false);
+  });
 
-  async function refresh() {
+  useEffect(() => {
+    if (!endpointId) return;
+    // Let Strict Mode cancel its probe before discovery starts.
+    const timer = window.setTimeout(() => loadModels(), 0);
+    return () => {
+      window.clearTimeout(timer);
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [endpointId]);
+
+  async function refresh(notifyAccountOnError: boolean): Promise<void> {
     if (!endpointId) return;
     request.current?.abort();
     const controller = new AbortController();
@@ -23,7 +36,7 @@ export function EndpointModels({ endpointId, onError }: { endpointId?: string; o
       if (controller.signal.aborted) return;
       setModels([]);
       notifications.show({ color: 'red', message: error instanceof Error ? error.message : 'Failed to load models' });
-      onError?.();
+      if (notifyAccountOnError) onError?.();
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
@@ -33,12 +46,12 @@ export function EndpointModels({ endpointId, onError }: { endpointId?: string; o
     <Stack gap="xs">
       <Group justify="space-between">
         <Text fw={600}>Models</Text>
-        <Button variant="light" loading={loading} disabled={!endpointId} onClick={() => void refresh()}>Refresh models</Button>
+        <Button variant="light" loading={loading} disabled={!endpointId} onClick={() => void refresh(true)}>Refresh models</Button>
       </Group>
-      {models.length > 0 && (
+      {models && models.length > 0 && (
         <Group gap={6}>{models.map((model) => <Badge key={model} variant="light">{model}</Badge>)}</Group>
       )}
-      {endpointId && models.length === 0 && <Text c="dimmed">No models loaded.</Text>}
+      {endpointId && !loading && models?.length === 0 && <Text c="dimmed">No models loaded.</Text>}
     </Stack>
   );
 }

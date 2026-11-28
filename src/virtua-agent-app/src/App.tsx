@@ -994,9 +994,6 @@ function SettingsPage() {
       const items = await listModelEndpoints();
       setEndpoints(items);
       setEndpointLoadError(null);
-      setSelectedId((current) => current === undefined
-        ? items.find((endpoint) => endpoint.built_in)?.id ?? items[0]?.id
-        : current);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to load endpoints';
       setEndpointLoadError(message);
@@ -1071,7 +1068,7 @@ function SettingsPage() {
     try {
       await deleteModelEndpoint(selectedId);
       notifications.show({ color: 'green', message: 'Endpoint deleted' });
-      setSelectedId(null);
+      setSelectedId(undefined);
       setDraft({ name: '', type: 'openai_compatible', base_url: '', api_key: '' });
       await refresh();
     } catch (error) {
@@ -1152,6 +1149,10 @@ function SettingsPage() {
 
         {selected?.built_in ? (
           <CodexAccountPanel key={selected.id} endpointId={selected.id} />
+        ) : !selected && selectedId !== null ? (
+          <Paper withBorder p="lg">
+            <Text c="dimmed">Select an endpoint to view its settings and models.</Text>
+          </Paper>
         ) : (
           <Paper withBorder p="lg">
             <Stack>

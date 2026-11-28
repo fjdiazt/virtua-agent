@@ -127,7 +127,7 @@ export function CodexAccountPanel({ endpointId }: { endpointId: string }) {
 
   const status = account?.status;
   const busy = command !== null;
-  const modelEndpointId = status === 'connected' && !busy ? endpointId : undefined;
+  const modelEndpointId = status === 'connected' && command !== 'switch' && command !== 'logout' ? endpointId : undefined;
 
   return (
     <>
