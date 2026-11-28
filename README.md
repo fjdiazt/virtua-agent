@@ -427,7 +427,7 @@ GET /v1/model-endpoints/local-vision/models
 
 **Codex** is a built-in model endpoint. In Settings, select **Codex** and click **Connect ChatGPT**. The device-login dialog shows the code and opens the verification page. After sign-in, use **Refresh models** to see the available models.
 
-The Windows launcher uses an authenticated loopback connection. Login persists in its private `%LOCALAPPDATA%\VirtuaAgent\codex-home`. Docker Compose runs Codex CLI `0.147.0` on the private socket `/run/codex/app-server.sock` and persists login in the `codex_home` volume.
+The Windows launcher uses an authenticated loopback connection. Login persists in its private `%LOCALAPPDATA%\VirtuaAgent\codex-home`. Docker Compose runs the Codex CLI version pinned in [Dockerfile](Dockerfile) on the private socket `/run/codex/app-server.sock` and persists login in the `codex_home` volume.
 
 ```powershell
 docker compose up -d --build

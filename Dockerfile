@@ -13,7 +13,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && test -s /etc/ssl/certs/ca-certificates.crt \
     && rm -rf /var/lib/apt/lists/*
-ARG CODEX_VERSION=0.147.0
+ARG CODEX_VERSION=0.172.0
 RUN npm install --global "@openai/codex@${CODEX_VERSION}" \
     && codex --version \
     && mkdir -p /codex-home /run/codex /work
