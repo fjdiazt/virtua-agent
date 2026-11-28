@@ -5,12 +5,14 @@ services:
       dockerfile: Dockerfile
       target: codex-runtime
     entrypoint: ["/bin/sh", "-c"]
-    command: ["rm -f /run/codex/app-server.sock && exec codex app-server --listen unix:///run/codex/app-server.sock"]
+    command: ["chmod 0700 /tmp/codex-daemon-0 && rm -f /run/codex/app-server.sock && exec codex app-server --listen unix:///run/codex/app-server.sock"]
     environment:
       - CODEX_HOME=/codex-home
     volumes:
       - codex_home:/codex-home
       - codex_socket:/run/codex
+      # The public socket path links to the UID 0 daemon socket.
+      - codex_daemon_socket:/tmp/codex-daemon-0
     restart: unless-stopped
 
   api:
@@ -34,6 +36,7 @@ services:
       - virtua_agent_data:/data
       - dp_keys:/root/.aspnet/DataProtection-Keys
       - codex_socket:/run/codex
+      - codex_daemon_socket:/tmp/codex-daemon-0:ro
     depends_on:
       - codex
     restart: unless-stopped
@@ -41,5 +44,6 @@ services:
 volumes:
   codex_home:
   codex_socket:
+  codex_daemon_socket:
   virtua_agent_data:
   dp_keys:
